@@ -54,6 +54,9 @@ func tick(delta: float) -> void:
 	if s and state != State.FLEE:
 		foe = s
 		state = State.FIGHT
+	elif state != State.FLEE and state != State.FIGHT and combat.hero_target(position, 2.5):
+		foe = combat.main.hero      # bandyta rzuca się na władcę
+		state = State.FIGHT
 	match state:
 		State.GO_STEAL:
 			if _walk(delta, combat.main.storage.drop_point(), SPEED):

@@ -1342,6 +1342,61 @@ func _story_tests() -> void:
 	M.queue_free()
 	var st: Dictionary = main.serialize()
 	check(st["story"]["crowned"] == true, "zapis pamięta koronację")
+	_expansion_tests()
+
+
+# ======================= ROZBUDOWA (6.12): władca, dźwięk, miasto, gospodarka, wojsko, teren =======================
+func _expansion_tests() -> void:
+	var H = main.hero
+	var C = main.combat
+	# 1. władca walczy w świecie
+	H.position = Vector3(32.0, 0, -24.0)
+	H.hp = H.max_hp()
+	var safe_ok: bool = not C._safe(H.position)
+	C.spawn_wolves(H.position + Vector3(3.0, 0, 0), 1)
+	var wolf = C.wolves[C.wolves.size() - 1]
+	wolf.cooldown = 0.0
+	var hp0: float = H.hp
+	run_until(func(): return H.hp < hp0, 20.0)
+	check(safe_ok and H.hp < hp0, "wilk atakuje władcę (%.0f → %.0f HP)" % [hp0, H.hp])
+	var hits := 0
+	while is_instance_valid(wolf) and wolf.hp > 1 and hits < 10:
+		H.attack_cd = 0.0
+		wolf.position = H.position + Vector3(0.8, 0, 0)
+		if main.hero_attack():
+			hits += 1
+		main.simulate(0.1)
+	check(hits > 0 and (not is_instance_valid(wolf) or wolf.hp <= 1), "władca rani wilka mieczem (X), ciosów: %d" % hits)
+	var B = C.BanditScript.new()
+	B.combat = C
+	B.position = H.position + Vector3(1.5, 0, 0)
+	B.home = B.position + Vector3(10, 0, 0)
+	B.state = B.State.GUARD
+	C.add_child(B)
+	C.bandits.append(B)
+	run_until(func(): return B.foe == H, 3.0)
+	check(B.foe == H, "bandyta rzuca się na władcę")
+	B.hp = 0
+	C._remove_dead()
+	H.hp = 0.0
+	main.simulate(0.1)
+	check(H.hp > 0.0 and H.position.distance_to(main.STORAGE_POS) < 6.0, "władca padł – drużyna zanosi go do osady (%.0f HP)" % H.hp)
+	H.hp = 10.0
+	H.since_hit = 99.0
+	main.simulate(1.0)
+	check(H.hp > 10.0, "władca leczy się poza walką")
+	if C.soldiers.is_empty():
+		var S = C.SoldierScript.new()
+		S.combat = C
+		S.main = main
+		S.position = main.STORAGE_POS
+		C.add_child(S)
+		C.soldiers.append(S)
+	check(C.toggle_follow(), "G – drużyna idzie za władcą")
+	H.position = Vector3(30.0, 0, 40.0)
+	main.simulate(0.1)
+	check(C.rally.distance_to(H.position) < 3.0, "miejsce zbiórki drużyny jest przy władcy")
+	C.toggle_follow()
 
 
 

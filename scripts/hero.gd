@@ -303,6 +303,33 @@ func defense() -> float:
 
 func take_damage(d: float) -> void:
 	hp -= maxf(d - defense(), 1.0)
+	since_hit = 0.0
+
+
+var since_hit := 99.0
+var attack_cd := 0.0
+var swing_t := 0.0
+
+
+## Obrażenia od wilków i bandytów w świecie (1 = cios zwykłego bandyty).
+func hurt(d: float) -> void:
+	take_damage(d * 7.0)
+
+
+## Leczenie poza walką i odliczanie ciosów (wołane co klatkę symulacji).
+func combat_tick(delta: float) -> void:
+	since_hit += delta
+	attack_cd -= delta
+	if since_hit > 8.0 and hp < max_hp():
+		hp = minf(max_hp(), hp + delta * 2.0)
+	if swing_t > 0.0:
+		swing_t -= delta
+		if arm_r:
+			arm_r.rotation.x = -2.2 + (0.35 - swing_t) * 9.0
+
+
+func swing() -> void:
+	swing_t = 0.35
 
 
 func xp_needed() -> int:

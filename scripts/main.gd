@@ -574,6 +574,10 @@ func _process(delta: float) -> void:
 
 ## Jeden krok symulacji (używany też przez testy).
 func simulate(delta: float) -> void:
+	if hero:
+		hero.combat_tick(delta)
+		if hero.hp <= 0.0 and not in_cave:
+			_hero_down()
 	for t in trees:
 		t.tick(delta)
 	for b in buildings:
@@ -1480,6 +1484,10 @@ func _unhandled_input(event: InputEvent) -> void:
 					hero.set_mounted(not hero.mounted)
 			KEY_F3:
 				ui.toggle_fps()
+			KEY_X:
+				hero_attack()
+			KEY_G:
+				combat.toggle_follow()
 			KEY_F5:
 				save_game()
 			KEY_F9:
@@ -1543,7 +1551,7 @@ func _person_key(v) -> String:
 	if v in sawyers:
 		b = v.mill
 	elif v in foresters:
-		b = v.get_meta("b", null)
+		b = v.get_meta("b") if v.has_meta("b") else null
 	else:
 		b = v.get("home")
 	if b is Node3D and b in buildings:
@@ -2169,6 +2177,48 @@ func hero_walkable(p: Vector3) -> bool:
 	if WorldGen.lake_at(int(p.x * 10.0), int(p.z * 10.0)) == 1:
 		return false
 	return true
+
+
+## Cios mieczem władcy (X): trafia najbliższego wroga przed sobą.
+func hero_attack() -> bool:
+	if hero == null or in_cave or hero.attack_cd > 0.0 or hero.hp <= 0:
+		return false
+	hero.attack_cd = 0.55
+	hero.swing()
+	var best = null
+	var bd := 1.9 if not hero.mounted else 2.4
+	for e in combat.enemies():
+		if e.hp <= 0:
+			continue
+		var d: float = hero.position.distance_to(e.position)
+		if d < bd:
+			bd = d
+			best = e
+	if best == null:
+		return false
+	hero._face(best.position)
+	best.hurt(maxi(1, int(round(hero.attack_power() / 4.0))))
+	if sfx:
+		sfx.play("hit")
+	if best.hp <= 0:
+		hero.gain_xp(10)
+	return true
+
+
+## Władca padł w świecie: drużyna odnosi go do osady.
+func _hero_down() -> void:
+	var lost := gold / 5
+	gold -= lost
+	hero.hp = hero.max_hp() * 0.5
+	hero.position = storage.drop_point() + Vector3(1.2, 0, 1.0)
+	for w in combat.wolves:
+		if w.target == hero:
+			w.target = null
+			w.state = w.State.RETURN
+	for b in combat.bandits:
+		if b.foe == hero:
+			b.foe = null
+	notify("Władca padł ranny! Drużyna zaniosła go do osady (–%d złota)." % lost, Color(1.0, 0.45, 0.35))
 
 
 ## Werbunek wędrowca za złoto (władca przy obozowisku).

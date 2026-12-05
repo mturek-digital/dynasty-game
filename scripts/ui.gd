@@ -532,6 +532,7 @@ func _build_help(root: Control) -> void:
 	col.add_child(_label("Kostkowe Królestwo – menu i pomoc", 22, GOLD))
 	var t := _label("""• Władca: WASD / strzałki – chodzenie, Shift – bieg. Kamera jedzie za władcą.
   Dwa palce na gładziku / środkowy przycisk – rozejrzyj się, C – kamera wraca do władcy. Kółko – zoom, Q / E – obrót.
+  X – cios mieczem (wilki i bandyci atakują też władcę), G – drużyna żołnierzy idzie za władcą.
 • Budowa: tylko w zasięgu władcy (złoty krąg, 12 m) albo wieży strażniczej. Wybierz budynek na dole i kliknij miejsce.
   Prawy przycisk lub Esc – anuluj. Gdy władca jest daleko od magazynu, rządzi namiestnik (praca –10%).
 • Złoto: podatki o świcie i skarby z ruin. Obozowisko wędrowców (na południu): F – werbunek za 5 złota.

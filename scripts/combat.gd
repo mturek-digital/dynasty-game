@@ -80,9 +80,24 @@ func spawn_wolves(den: Vector3, n: int) -> void:
 
 
 ## Najbliższy widoczny mieszkaniec poza bezpieczną strefą (wieże, magazyn).
+## Władca jako cel wrogów (nie w jaskini, nie przy magazynie / wieży).
+func hero_target(from: Vector3, r: float) -> bool:
+	var h = main.hero
+	return h != null and not main.in_cave and h.hp > 0 and from.distance_to(h.position) < r and not _safe(h.position)
+
+
+func wolf_bite_hero(_w) -> void:
+	main.hero.hurt(1.4)
+	if main.sfx:
+		main.sfx.play("hit")
+
+
 func find_prey(from: Vector3, r: float):
 	var best = null
 	var bd := r * (1.4 if main.season() == 3 else 1.0)   # zimą wilki śmielsze
+	if hero_target(from, bd):
+		best = main.hero
+		bd = from.distance_to(main.hero.position)
 	for v in main.all_villagers():
 		if not v.visible:
 			continue
@@ -286,6 +301,33 @@ func tick(delta: float) -> void:
 	_update_arrows(delta)
 	_remove_dead()
 	army_tick(delta)
+	_follow_tick()
+
+
+# ---------- drużyna władcy (G) ----------
+var follow_hero := false
+
+
+func toggle_follow() -> bool:
+	if soldiers.is_empty():
+		main.notify("Nie masz żołnierzy. Zbuduj Koszary.", Color(1.0, 0.7, 0.4))
+		follow_hero = false
+		return false
+	follow_hero = not follow_hero
+	main.notify("Drużyna idzie za władcą." if follow_hero else "Drużyna wraca na miejsce zbiórki.", Color(0.75, 0.85, 1.0))
+	if not follow_hero:
+		set_rally(Vector3(14.8, 0, 26.0))
+	return follow_hero
+
+
+func _follow_tick() -> void:
+	if not follow_hero or main.hero == null or main.in_cave:
+		return
+	var hp: Vector3 = main.hero.position
+	var dir := hp - rally
+	dir.y = 0
+	if dir.length() > 2.6:
+		set_rally(hp - dir.normalized() * 1.6)
 
 
 # ======================= RUNDA 4: WOJSKO =======================
