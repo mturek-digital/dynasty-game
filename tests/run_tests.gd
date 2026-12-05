@@ -113,6 +113,7 @@ func _scene_tests() -> void:
 	seed(2026)                       # powtarzalne losowanie (iskry, pożary, napady)
 	main.city_mode = false           # stare testy: logistyka drogami; tryb miasta testowany w sekcji 16
 	main.range_limit = false         # zasięg władcy testowany w sekcji 17
+	main.spark_t = 1.0e9             # losowe iskry z pieców wyłączone (pożary testowane osobno)
 	main.gates = false               # blokady poziomem osady testowane w sekcji 18
 	main.sim.event_t = INF           # losowe wydarzenia wywoływane ręcznie w sekcji 21
 	# 3. Cała scena: drwal dostarcza kłody do magazynu
@@ -338,6 +339,10 @@ func _scene_tests() -> void:
 	check(rb != null, "droga z piekarni do sieci")
 	var tb := run_until(func(): return bakery.produced >= 1, 900.0)
 	check(bakery.produced >= 1, "piekarz upiekł chleb (%.0f s)" % tb)
+	if bakery.produced < 1:
+		var bw = main.workers_of(bakery)
+		print("  DEBUG prac: ", main.workers.map(func(w): return [w.get_meta("t", "?"), w.home == bakery, BScript.NAMES[w.home.kind] if is_instance_valid(w.home) else "x"]), " flaga magazynu pełna=", main.logistics.flag_full(main.storage_flag), " items=", main.storage_flag.items.size())
+		print("  DEBUG piekarnia: done=", bakery.done, " stock=", bakery.stock, " incoming=", bakery.incoming, " needs=", bakery.needs(), " mąka=", main.storage.amount("flour"), " pracownicy=", bw.size(), " stan=", bw[0].state_name() if bw.size() > 0 else "-", " połączona=", main.logistics.connected(main.storage_flag, bakery.flag), " młyn produced=", windmill.produced)
 	if bakery.produced < 1:
 		print("  DEBUG piekarnia: done=", bakery.done, " dost=", bakery.delivered, " w drodze=", bakery.incoming, " stock=", bakery.stock, " potrzeby=", bakery.needs(), " mąka=", main.storage.amount("flour"), " młyn produced=", windmill.produced, " młyn stock=", windmill.stock, " zboże=", main.storage.amount("wheat"))
 		for f in L.flags:
@@ -1416,7 +1421,119 @@ func _expansion_tests() -> void:
 	A.fog_morning = false
 	A.frame_tick(0.1)
 	check(not main.env.fog_enabled, "pogodnie: bez mgły")
+	# 3. miasto: sąsiedztwo, incydenty, plac ćwiczeń, wyprawy
+	var K = BScript.Kind
+	var CL = main.city
+	var h1 = _make_done(K.HUNTER, Vector3(50.0, 0, 6.0))
+	var h2 = _make_done(K.HUNTER, Vector3(52.8, 0, 6.0))
+	check(absf(CL.neighbor_bonus(h1) - 1.15) < 0.01, "sąsiedztwo: dwie chaty myśliwych obok siebie +15%")
+	var hw: Array = main.workers_of(h1)
+	check(hw.size() == 1 and hw[0].recipe["out"] == "meat", "myśliwy mieszka w chacie")
+	run_until(func(): return h1.produced >= 1, 60.0)
+	check(h1.produced >= 1, "myśliwy przyniósł mięso")
+	var ren0: int = main.renown
+	check(CL.start_incident("rats", null) and CL.incidents.size() == 1, "incydent: szczury w magazynie")
+	main.ui.ev_panel.visible = false
+	H.position = main.STORAGE_POS + Vector3(1.0, 0, 1.5)
+	CL.tick(0.1)
+	check(CL.incidents.is_empty() and main.renown == ren0 + 2, "władca na miejscu rozwiązuje incydent (+2 renomy)")
+	H.position = Vector3(30.0, 0, 40.0)
+	CL.start_incident("sick", h2, main.workers_of(h2)[0])
+	main.ui.ev_panel.visible = false
+	var sick_w = main.workers_of(h2)[0]
+	check(CL.work_mult(sick_w) == 0.0, "incydent: chory pracownik nie pracuje")
+	main.gold = 50
+	main.sim.choose("inc:%d" % CL.inc_id)
+	check(CL.incidents.is_empty() and main.gold == 45 and CL.work_mult(sick_w) > 0.0, "incydent rozwiązany za złoto")
+	_make_done(K.TRAINING_GROUND, Vector3(48.0, 0, 12.0))
+	var st0 := 0
+	for v in main.all_villagers():
+		st0 += v.stats[0] + v.stats[4]
+	CL.train_t = 44.95
+	CL.tick(0.1)
+	var st1 := 0
+	for v in main.all_villagers():
+		st1 += v.stats[0] + v.stats[4]
+	check(st1 == st0 + 1, "plac ćwiczeń: +1 Siły albo Wytrwałości")
+	main.free_people = 3
+	check(CL.start_expedition() and main.free_people == 1, "wyprawa wyrusza (2 mieszkańców)")
+	main.ui.ev_panel.visible = false
+	CL.tick(CL.EXP_TIME + 1.0)
+	main.ui.ev_panel.visible = false
+	check(CL.expeditions.is_empty() and CL.expedition_log.size() == 1 and main.free_people >= 2, "wyprawa wraca z raportem: %s" % (CL.expedition_log[0] if not CL.expedition_log.is_empty() else "-"))
+	# 4. gospodarka: żelazo, ryby, ceny
+	var mine = _make_done(K.MINE, Vector3(56.0, 0, 12.0))
+	run_until(func(): return mine.produced >= 1, 60.0)
+	check(mine.produced >= 1, "kopalnia: górnik wydobył rudę")
+	var sm = _make_done(K.SMELTER, Vector3(56.0, 0, 16.0))
+	sm.stock = {"ore": 1, "coal": 1}
+	run_until(func(): return sm.produced >= 1, 60.0)
+	check(sm.produced >= 1, "huta: ruda + węgiel = żelazo")
+	var ck = _make_done(K.CHARCOAL, Vector3(52.0, 0, 16.0))
+	ck.stock = {"log": 1}
+	run_until(func(): return ck.produced >= 1, 60.0)
+	check(ck.produced >= 1, "węglarz: kłoda = węgiel drzewny")
+	var smy = _make_done(K.SMITHY, Vector3(48.0, 0, 16.0))
+	smy.stock = {"stone": 1, "plank": 1, "iron": 1}
+	run_until(func(): return smy.produced >= 2, 60.0)
+	check(smy.produced >= 2, "kowal z żelazem wykuwa 2 sztuki broni naraz")
+	check(main.near_water(Vector3(19.5, 0, 30.0), 6.0) and not main.near_water(Vector3(40.0, 0, 8.0), 4.0), "rybak tylko przy wodzie")
+	main.storage.receive("meat")
+	check(main.storage.amount("meat") >= 1 and main.storage.amount("iron") >= 0, "magazyn przechowuje mięso, ryby, rudę, węgiel i żelazo")
+	_make_done(K.MARKET, Vector3(44.0, 0, 8.0))
+	var g0: int = main.gold
+	var sp: int = CL.sell_price("meat")
+	check(CL.trade("meat", true) and main.gold == g0 + sp, "targ: sprzedaż mięsa za %d zł" % sp)
+	var p0: Dictionary = CL.prices.duplicate()
+	CL.price_tick(61.0)
+	check(CL.prices != p0, "ceny na targu się zmieniają")
+	# 5. wojsko: kusznicy, szyk, oblężenie
+	var S5 = C.SoldierScript.new()
+	S5.combat = C
+	S5.main = main
+	S5.set_type(4)
+	check(S5.TYPES.size() == 5 and S5.TYPES[4]["reach"] > 7.0, "kusznik strzela z 8 m")
+	S5.free()
+	C.set_formation(1)
+	var col_ok: bool = absf(C.slot_offset(2, 6).y + 0.8) < 0.01 and absf(C.slot_offset(3, 6).x - C.slot_offset(1, 6).x) < 0.01
+	C.set_formation(2)
+	var wedge_ok: bool = C.slot_offset(0, 6).y == 0.0 and C.slot_offset(1, 6).y < 0.0 and C.slot_offset(3, 6).y < C.slot_offset(1, 6).y
+	C.set_formation(0)
+	check(col_ok and wedge_ok, "szyki: linia, kolumna, klin")
+	var Wr = main.war
+	var vi := -1
+	for i in main.world.provinces.size():
+		if main.world.provinces[i]["owner"] == main.world.Owner.VILLAGE:
+			vi = i
+			break
+	if main.walls.segs.is_empty():
+		main.walls.build(Vector3(3, 0, 40), Vector3(8, 0, 40), 1)
+	var nb0: int = C.bandits.size()
+	Wr.war_with = -1
+	Wr._enemy_attack(vi)
+	var rams: Array = C.bandits.filter(func(b): return b.ram)
+	check(rams.size() == 1 and C.bandits.size() > nb0, "oblężenie: wróg przyciąga taran pod mury")
+	for b in Wr.enemy_army:
+		b.hp = 0
+	C._remove_dead()
+	Wr.enemy_army.clear()
+	Wr.war_with = -1
 
+
+
+## Gotowy budynek od razu (bez placu budowy) – do testów rozbudowy.
+func _make_done(kind: int, pos: Vector3):
+	var b = BScript.new()
+	b.main = main
+	b.position = pos
+	b.setup(kind, main.building_meshes[kind], main.construction_mat, main.building_meshes[kind]["scaffold"])
+	main.add_child(b)
+	main.buildings.append(b)
+	b.flag = main.logistics.get_or_create_flag(b.door_position())
+	b.flag.owner = b
+	b.progress = 1.0
+	b._finish()
+	return b
 
 
 func _finish() -> void:

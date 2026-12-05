@@ -3,7 +3,8 @@ extends Node3D
 ## materiały dowożą tragarze), potem działa: daje mieszkańca-pracownika i produkuje towary.
 
 enum Kind { WOODCUTTER_HUT, SAWMILL, HOUSE, WELL, FORESTER_HUT, QUARRY, FARM, WINDMILL, BAKERY, TOWER, SCOUT_HUT, BELL, SMITHY, BARRACKS,
-	CHAPEL, CHURCH, MARKET, MINT, TOWN_HALL, TAVERN, STABLE, SCHOOL, CATHEDRAL, CASTLE }
+	CHAPEL, CHURCH, MARKET, MINT, TOWN_HALL, TAVERN, STABLE, SCHOOL, CATHEDRAL, CASTLE,
+	TRAINING_GROUND, MINE, CHARCOAL, SMELTER, HUNTER, FISHER }
 
 const NAMES := {
 	Kind.WOODCUTTER_HUT: "Chata drwala", Kind.SAWMILL: "Tartak", Kind.HOUSE: "Dom", Kind.WELL: "Studnia",
@@ -12,6 +13,8 @@ const NAMES := {
 	Kind.CHAPEL: "Kaplica", Kind.CHURCH: "Kościół", Kind.MARKET: "Plac targowy", Kind.MINT: "Mennica",
 	Kind.TOWN_HALL: "Ratusz", Kind.TAVERN: "Karczma", Kind.STABLE: "Stajnia", Kind.SCHOOL: "Szkoła",
 	Kind.CATHEDRAL: "Katedra", Kind.CASTLE: "Zamek",
+	Kind.TRAINING_GROUND: "Plac ćwiczeń", Kind.MINE: "Kopalnia", Kind.CHARCOAL: "Węglarz", Kind.SMELTER: "Huta",
+	Kind.HUNTER: "Chata myśliwego", Kind.FISHER: "Chata rybaka",
 }
 const DESCRIPTIONS := {
 	Kind.WOODCUTTER_HUT: "Mieszka tu drwal. Ścina drzewa, a kłody odkłada na flagę – dalej wiozą je tragarze.",
@@ -38,6 +41,12 @@ const DESCRIPTIONS := {
 	Kind.SCHOOL: "Nauczyciel uczy mieszkańców: co minutę ktoś zyskuje +1 Rozumu. Potrzebna do Miasta z murami.",
 	Kind.CATHEDRAL: "Wielka katedra – wymaga Relikwii św. Kostka z jaskiń. +15 zadowolenia, +5 renomy dziennie. Potrzebna do Grodu królewskiego.",
 	Kind.CASTLE: "Siedziba króla: budowa w promieniu 20 m bez władcy, granice +16 m, +3 renomy dziennie. Potrzebny do Grodu królewskiego.",
+	Kind.TRAINING_GROUND: "Mieszkańcy ćwiczą: co 45 s ktoś zyskuje +1 Siły albo Wytrwałości. Żołnierze szkolą się tu 2× szybciej.",
+	Kind.MINE: "Górnik wydobywa rudę żelaza.",
+	Kind.CHARCOAL: "Węglarz wypala węgiel drzewny z kłód (1 kłoda = 1 węgiel).",
+	Kind.SMELTER: "Hutnik wytapia żelazo z rudy i węgla. Kowal z żelazem wykuwa 2 sztuki broni naraz.",
+	Kind.HUNTER: "Myśliwy poluje w lesie i przynosi mięso (jedzenie dla mieszkańców). Stawiaj blisko drzew.",
+	Kind.FISHER: "Rybak łowi ryby (jedzenie dla mieszkańców). Stawiaj przy jeziorze albo strumieniu.",
 }
 ## Kłody: pobierane z magazynu od razu przy stawianiu.
 const COST := {
@@ -46,6 +55,7 @@ const COST := {
 	Kind.TOWER: 2, Kind.SCOUT_HUT: 2, Kind.BELL: 1, Kind.SMITHY: 2, Kind.BARRACKS: 4,
 	Kind.CHAPEL: 2, Kind.CHURCH: 2, Kind.MARKET: 2, Kind.MINT: 1, Kind.TOWN_HALL: 3, Kind.TAVERN: 3, Kind.STABLE: 3, Kind.SCHOOL: 2,
 	Kind.CATHEDRAL: 4, Kind.CASTLE: 6,
+	Kind.TRAINING_GROUND: 2, Kind.MINE: 3, Kind.CHARCOAL: 2, Kind.SMELTER: 2, Kind.HUNTER: 2, Kind.FISHER: 2,
 }
 ## Materiały dowożone drogami na plac budowy.
 const MATERIALS := {
@@ -58,6 +68,8 @@ const MATERIALS := {
 	Kind.MINT: {"plank": 3, "stone": 8}, Kind.TOWN_HALL: {"plank": 8, "stone": 6}, Kind.TAVERN: {"plank": 6, "stone": 2},
 	Kind.STABLE: {"plank": 6}, Kind.SCHOOL: {"plank": 5, "stone": 4},
 	Kind.CATHEDRAL: {"plank": 12, "stone": 30}, Kind.CASTLE: {"plank": 15, "stone": 40},
+	Kind.TRAINING_GROUND: {"plank": 4}, Kind.MINE: {"plank": 4, "stone": 2}, Kind.CHARCOAL: {"plank": 1},
+	Kind.SMELTER: {"plank": 3, "stone": 8}, Kind.HUNTER: {"plank": 2}, Kind.FISHER: {"plank": 3},
 }
 const BUILD_TIME := {
 	Kind.WOODCUTTER_HUT: 20.0, Kind.SAWMILL: 30.0, Kind.HOUSE: 25.0, Kind.WELL: 15.0,
@@ -65,6 +77,7 @@ const BUILD_TIME := {
 	Kind.TOWER: 30.0, Kind.SCOUT_HUT: 15.0, Kind.BELL: 15.0, Kind.SMITHY: 25.0, Kind.BARRACKS: 30.0,
 	Kind.CHAPEL: 30.0, Kind.CHURCH: 50.0, Kind.MARKET: 25.0, Kind.MINT: 35.0, Kind.TOWN_HALL: 45.0, Kind.TAVERN: 35.0,
 	Kind.STABLE: 30.0, Kind.SCHOOL: 35.0, Kind.CATHEDRAL: 90.0, Kind.CASTLE: 100.0,
+	Kind.TRAINING_GROUND: 20.0, Kind.MINE: 35.0, Kind.CHARCOAL: 15.0, Kind.SMELTER: 35.0, Kind.HUNTER: 20.0, Kind.FISHER: 20.0,
 }
 ## Przetwórnie: co biorą, co dają, ile trwa praca.
 const RECIPES := {
@@ -73,7 +86,14 @@ const RECIPES := {
 	Kind.SMITHY: {"in": "stone", "in2": "plank", "out": "weapon", "time": 8.0},
 	Kind.BARRACKS: {"in": "weapon", "in2": "bread", "out": "soldier", "time": 10.0},
 	Kind.MINT: {"in": "stone", "out": "gold", "time": 10.0},
+	Kind.MINE: {"out": "ore", "time": 10.0},
+	Kind.CHARCOAL: {"in": "log", "out": "coal", "time": 9.0},
+	Kind.SMELTER: {"in": "ore", "in2": "coal", "out": "iron", "time": 10.0},
+	Kind.HUNTER: {"out": "meat", "time": 14.0},
+	Kind.FISHER: {"out": "fish", "time": 12.0},
 }
+## Kowal z żelazem w zapasie wykuwa 2 sztuki broni (żelazo jest dodatkiem, nie warunkiem).
+const BONUS_IN := {Kind.SMITHY: "iron"}
 const INPUT_STOCK := 2
 ## Cecha mieszkańca najważniejsza w danej pracy: 0 Siła, 1 Zręczność, 2 Rozum, 3 Urok, 4 Wytrwałość
 const TRAIT := {
@@ -81,9 +101,10 @@ const TRAIT := {
 	Kind.SMITHY: 2, Kind.FORESTER_HUT: 1, Kind.SCOUT_HUT: 1, Kind.BARRACKS: 0, Kind.TOWER: 1,
 	Kind.HOUSE: 3, Kind.WELL: 4, Kind.BELL: 3,
 	Kind.MINT: 2, Kind.CHAPEL: 3, Kind.CHURCH: 3, Kind.MARKET: 3, Kind.TOWN_HALL: 2, Kind.TAVERN: 3, Kind.STABLE: 1, Kind.SCHOOL: 2, Kind.CATHEDRAL: 3, Kind.CASTLE: 0,
+	Kind.TRAINING_GROUND: 4, Kind.MINE: 0, Kind.CHARCOAL: 4, Kind.SMELTER: 4, Kind.HUNTER: 1, Kind.FISHER: 1,
 }
-const RUSH_OUT := {Kind.SAWMILL: "plank", Kind.QUARRY: "stone", Kind.FARM: "wheat", Kind.WINDMILL: "flour", Kind.BAKERY: "bread", Kind.SMITHY: "weapon", Kind.WOODCUTTER_HUT: "log"}
-const FIREPROOF := [Kind.WELL, Kind.TOWER, Kind.QUARRY, Kind.CHURCH, Kind.MINT, Kind.CATHEDRAL, Kind.CASTLE]   # kamień nie płonie
+const RUSH_OUT := {Kind.MINE: "ore", Kind.HUNTER: "meat", Kind.FISHER: "fish", Kind.SAWMILL: "plank", Kind.QUARRY: "stone", Kind.FARM: "wheat", Kind.WINDMILL: "flour", Kind.BAKERY: "bread", Kind.SMITHY: "weapon", Kind.WOODCUTTER_HUT: "log"}
+const FIREPROOF := [Kind.WELL, Kind.TOWER, Kind.QUARRY, Kind.CHURCH, Kind.MINT, Kind.CATHEDRAL, Kind.CASTLE, Kind.MINE, Kind.SMELTER, Kind.TRAINING_GROUND]   # kamień nie płonie
 const BURN_TIME := 28.0          # tyle płonie budynek, zanim spłonie doszczętnie
 const DOUSE_TIME := 9.0          # tyle gaszą go mieszkańcy ze studni w pobliżu           # ile surowca przetwórnia trzyma na zapas
 
@@ -373,6 +394,10 @@ func needs() -> Dictionary:
 				var n2: int = INPUT_STOCK - stock.get(r[key], 0) - incoming.get(r[key], 0)
 				if n2 > 0:
 					out[r[key]] = n2
+		if BONUS_IN.has(kind) and main.storage.amount(BONUS_IN[kind]) > 0:
+			var n3: int = INPUT_STOCK - stock.get(BONUS_IN[kind], 0) - incoming.get(BONUS_IN[kind], 0)
+			if n3 > 0:
+				out[BONUS_IN[kind]] = n3
 	return out
 
 

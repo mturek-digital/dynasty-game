@@ -34,6 +34,7 @@ const DynastyScript = preload("res://scripts/dynasty.gd")
 const StoryScript = preload("res://scripts/story.gd")
 const SfxScript = preload("res://scripts/sfx.gd")
 const AmbienceScript = preload("res://scripts/ambience.gd")
+const CityLifeScript = preload("res://scripts/city_life.gd")
 const MenuScript = preload("res://scripts/menu.gd")
 static var show_menu := true          # menu główne na start (testy, zrzuty: false)
 static var world_seed := 2026
@@ -43,6 +44,7 @@ var threat := 1.0
 var year_days := 4
 var sfx: Node
 var ambience: Node     # dźwięk, muzyka, pogoda
+var city: Node         # sąsiedztwo, incydenty, plac ćwiczeń, wyprawy
 var menu: CanvasLayer
 var story: Node
 const WALL_MODE := 102
@@ -95,9 +97,10 @@ const RUINS := [Vector3(35.5, 0, 13.0), Vector3(44.0, 0, 40.0), Vector3(5.5, 0, 
 const RUIN_REWARDS := [{"plank": 6, "stone": 4}, {"bread": 5, "flour": 2}, {"weapon": 3, "stone": 2}, {"people": 3}, {"weapon": 4, "bread": 4}, {"people": 4}]
 const MAP_SIZE := 64.0
 const ROAD_MODE := 100
-const GOOD_NAMES := {"log": "kłody", "plank": "deski", "stone": "kamień", "wheat": "zboże", "flour": "mąka", "bread": "chleb", "weapon": "broń"}
+const GOOD_NAMES := {"log": "kłody", "plank": "deski", "stone": "kamień", "wheat": "zboże", "flour": "mąka", "bread": "chleb", "weapon": "broń",
+	"ore": "ruda", "coal": "węgiel", "iron": "żelazo", "meat": "mięso", "fish": "ryby"}
 const FIELD_GROW_TIME := 45.0
-const ALL_KINDS := [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+const ALL_KINDS := [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]
 const RALLY_MODE := 101
 
 const TREE_VARIANTS := 6
@@ -350,6 +353,10 @@ func _ready() -> void:
 	sfx = SfxScript.new()
 	sfx.name = "Sfx"
 	add_child(sfx)
+	city = CityLifeScript.new()
+	city.name = "CityLife"
+	add_child(city)
+	city.setup(self)
 	ambience = AmbienceScript.new()
 	ambience.name = "Ambience"
 	add_child(ambience)
@@ -603,6 +610,8 @@ func _process(delta: float) -> void:
 func simulate(delta: float) -> void:
 	if ambience:
 		ambience.sim_tick(delta)
+	if city and gates:
+		city.tick(delta)
 	if hero:
 		hero.combat_tick(delta)
 		if hero.hp <= 0.0 and not in_cave:
@@ -643,15 +652,15 @@ func simulate(delta: float) -> void:
 		return
 	var lf: float = lord_factor() * sim.work_factor()
 	for w in woodcutters:
-		w.tick(delta * (w.work_speed() if city_mode else 1.0) * lf)
+		w.tick(delta * (w.work_speed() if city_mode else 1.0) * lf * city.work_mult(w))
 	for f in foresters:
-		f.tick(delta * (f.work_speed() if city_mode else 1.0) * lf)
+		f.tick(delta * (f.work_speed() if city_mode else 1.0) * lf * city.work_mult(f))
 	for sw in sawyers:
-		sw.tick(delta * (sw.work_speed() if city_mode else 1.0) * lf)
+		sw.tick(delta * (sw.work_speed() if city_mode else 1.0) * lf * city.work_mult(sw))
 	for c in carriers:
 		c.tick(delta)
 	for w in workers:
-		w.tick(delta * (w.work_speed() if city_mode else 1.0) * lf)
+		w.tick(delta * (w.work_speed() if city_mode else 1.0) * lf * city.work_mult(w))
 	dispatch_timer -= delta
 	if dispatch_timer <= 0.0:
 		dispatch_timer = 0.5
@@ -991,6 +1000,18 @@ func _prepare_buildings() -> void:
 				info = BuildingsGen.cathedral(rng)
 			BuildingScript.Kind.CASTLE:
 				info = BuildingsGen.castle(rng)
+			BuildingScript.Kind.TRAINING_GROUND:
+				info = BuildingsGen.training_ground(rng)
+			BuildingScript.Kind.MINE:
+				info = BuildingsGen.mine(rng)
+			BuildingScript.Kind.CHARCOAL:
+				info = BuildingsGen.charcoal_kiln(rng)
+			BuildingScript.Kind.SMELTER:
+				info = BuildingsGen.smelter(rng)
+			BuildingScript.Kind.HUNTER:
+				info = BuildingsGen.hunter_hut(rng)
+			BuildingScript.Kind.FISHER:
+				info = BuildingsGen.fisher_hut(rng)
 			_:
 				info = BuildingsGen.bakery(rng)
 		var m := {
@@ -1090,6 +1111,8 @@ func can_place(kind: int, center: Vector3) -> bool:
 	if not unlocked(kind):
 		return false
 	if kind == BuildingScript.Kind.CATHEDRAL and gates and not hero.has_item("relikwia"):
+		return false
+	if kind == BuildingScript.Kind.FISHER and not near_water(center, 6.0):
 		return false
 	if r.grow(0.4).has_point(Vector2(CAMPFIRE_POS.x, CAMPFIRE_POS.z)) and start_small:
 		return false
@@ -1234,9 +1257,23 @@ func spawn_worker_for(b: Node3D) -> void:
 		fo.set_meta("b", b)
 		add_child(fo)
 		foresters.append(fo)
-	elif b.kind in [BuildingScript.Kind.QUARRY, BuildingScript.Kind.FARM, BuildingScript.Kind.WINDMILL, BuildingScript.Kind.BAKERY, BuildingScript.Kind.SMITHY, BuildingScript.Kind.MINT]:
+	elif b.kind in [BuildingScript.Kind.QUARRY, BuildingScript.Kind.FARM, BuildingScript.Kind.WINDMILL, BuildingScript.Kind.BAKERY, BuildingScript.Kind.SMITHY, BuildingScript.Kind.MINT,
+			BuildingScript.Kind.MINE, BuildingScript.Kind.CHARCOAL, BuildingScript.Kind.SMELTER, BuildingScript.Kind.HUNTER, BuildingScript.Kind.FISHER]:
 		var w
+		var jobs := {
+			BuildingScript.Kind.MINE: ["Górnik", "kopie rudę", Color(0.30, 0.27, 0.25)],
+			BuildingScript.Kind.CHARCOAL: ["Węglarz", "pilnuje mielerza", Color(0.18, 0.17, 0.16)],
+			BuildingScript.Kind.SMELTER: ["Hutnik", "wytapia żelazo", Color(0.35, 0.22, 0.15)],
+			BuildingScript.Kind.HUNTER: ["Myśliwy", "poluje w lesie", Color(0.35, 0.40, 0.20)],
+			BuildingScript.Kind.FISHER: ["Rybak", "łowi ryby", Color(0.30, 0.40, 0.55)],
+		}
 		match b.kind:
+			BuildingScript.Kind.MINE, BuildingScript.Kind.CHARCOAL, BuildingScript.Kind.SMELTER, BuildingScript.Kind.HUNTER, BuildingScript.Kind.FISHER:
+				w = ProducerScript.new()
+				w.recipe = BuildingScript.RECIPES[b.kind]
+				w.set_meta("t", jobs[b.kind][0])
+				w.job_name = jobs[b.kind][1]
+				w.apron = jobs[b.kind][2]
 			BuildingScript.Kind.QUARRY:
 				w = StonemasonScript.new()
 				w.set_meta("t", "Kamieniarz")
@@ -1883,13 +1920,16 @@ func _city_tick(delta: float) -> void:
 	var pop := population()
 	var reasons := []
 	var base := 50.0
-	var bread: int = storage.amount("bread")
+	var bread: int = storage.amount("bread") + storage.amount("meat") + storage.amount("fish")
 	if bread >= maxi(pop / 4, 1):
 		base += 15.0
-		reasons.append("+15 dość chleba")
+		reasons.append("+15 dość jedzenia (chleb, mięso, ryby)")
+		if storage.amount("bread") > 0 and storage.amount("meat") + storage.amount("fish") > 0:
+			base += 5.0
+			reasons.append("+5 urozmaicone jedzenie")
 	elif bread == 0 and day > 2:
 		base -= 15.0
-		reasons.append("−15 brak chleba")
+		reasons.append("−15 brak jedzenia")
 	if pop <= housing():
 		base += 10.0
 		reasons.append("+10 każdy ma dach nad głową")
@@ -2215,6 +2255,21 @@ func hero_walkable(p: Vector3) -> bool:
 	return true
 
 
+## Czy w promieniu r jest woda (strumień, jezioro doliny albo rzeka / jezioro świata).
+func near_water(c: Vector3, r: float) -> bool:
+	for i in 16:
+		for d in [r * 0.5, r]:
+			var p: Vector3 = c + Vector3(cos(TAU * i / 16.0), 0, sin(TAU * i / 16.0)) * d
+			if Rect2(0, 0, MAP_SIZE, MAP_SIZE).has_point(Vector2(p.x, p.z)):
+				if WorldGen.is_stream_m(p) or WorldGen.lake_at(int(p.x * 10.0), int(p.z * 10.0)) != 0:
+					return true
+			elif world:
+				var t: int = world.sample(p.x, p.z).x
+				if t == WorldChunks.T.RIVER or t == WorldChunks.T.LAKE:
+					return true
+	return false
+
+
 ## Cios mieczem władcy (X): trafia najbliższego wroga przed sobą.
 func hero_attack() -> bool:
 	if hero == null or in_cave or hero.attack_cd > 0.0 or hero.hp <= 0:
@@ -2308,7 +2363,7 @@ func upgrade_cost_text(b) -> String:
 # ======================= KAMIENIE MILOWE OSADY (E2) =======================
 
 ## Poziom, od którego można stawiać budynek (1 = od początku).
-const UNLOCK := {14: 2, 16: 2, 19: 3, 20: 3, 15: 3, 17: 3, 18: 3, 21: 4, 22: 5, 23: 5}
+const UNLOCK := {14: 2, 16: 2, 19: 3, 20: 3, 15: 3, 17: 3, 18: 3, 21: 4, 22: 5, 23: 5, 24: 2, 25: 2, 26: 2, 27: 3}
 
 
 func unlocked(kind: int) -> bool:

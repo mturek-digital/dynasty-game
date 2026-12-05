@@ -226,12 +226,12 @@ func _towers_shoot(delta: float) -> void:
 			_shoot(b.position + Vector3(0, 3.4, 0), best)
 
 
-func _shoot(from: Vector3, target) -> void:
+func _shoot(from: Vector3, target, dmg := 1) -> void:
 	var mi := MeshInstance3D.new()
 	mi.mesh = arrow_mesh
 	mi.position = from
 	add_child(mi)
-	arrows.append([mi, from, target, 0.0])
+	arrows.append([mi, from, target, 0.0, dmg])
 
 
 func _update_arrows(delta: float) -> void:
@@ -251,7 +251,7 @@ func _update_arrows(delta: float) -> void:
 			a[0].basis = Basis.looking_at(dir.normalized())
 		a[0].position = p
 		if a[3] >= 1.0:
-			tgt.hurt(1)
+			tgt.hurt(a[4] if a.size() > 4 else 1)
 			a[0].queue_free()
 			arrows.remove_at(i)
 
@@ -403,12 +403,37 @@ func set_rally(p: Vector3) -> void:
 	_assign_slots()
 
 
+const FORMATIONS := ["Linia", "Kolumna", "Klin"]
+var formation := 0
+
+
+func set_formation(f: int) -> void:
+	formation = f
+	_assign_slots()
+	main.notify("Szyk wojska: %s." % FORMATIONS[f], Color(0.75, 0.85, 1.0))
+
+
+## Miejsce i-tego żołnierza w szyku (względem punktu zbiórki).
+func slot_offset(i: int, n: int) -> Vector2:
+	match formation:
+		1:   # kolumna: po 2 w rzędzie
+			return Vector2((i % 2 - 0.5) * 0.75, -(i / 2) * 0.8)
+		2:   # klin: 1, 2, 3… w kolejnych rzędach
+			var row := 0
+			var k := i
+			while k > row:
+				k -= row + 1
+				row += 1
+			return Vector2((k - row * 0.5) * 0.8, -row * 0.75)
+	var w := clampi(int(ceil(sqrt(n * 2.0))), 4, 8)   # linia: szeroki front
+	return Vector2((i % w - (w - 1) * 0.5) * 0.75, -(i / w) * 0.8)
+
+
 func _assign_slots() -> void:
 	var right := rally_dir.cross(Vector3.UP).normalized()
 	for i in soldiers.size():
-		var row := i / 4
-		var col := i % 4
-		soldiers[i].slot = rally + right * (col - 1.5) * 0.75 - rally_dir * row * 0.8
+		var o := slot_offset(i, soldiers.size())
+		soldiers[i].slot = rally + right * o.x + rally_dir * o.y
 	for i in catapults.size():
 		catapults[i].slot = rally - rally_dir * (2.0 + soldiers.size() / 4 * 0.8 + 1.5) + right * (i - (catapults.size() - 1) * 0.5) * 1.8
 
@@ -461,7 +486,7 @@ func _train(delta: float) -> void:
 	for b in main.buildings:
 		if not b.done or b.kind != BuildingScript.Kind.BARRACKS:
 			continue
-		train_t[b] = train_t.get(b, 0.0) + delta
+		train_t[b] = train_t.get(b, 0.0) + delta * (2.0 if main.count_done(BuildingScript.Kind.TRAINING_GROUND) > 0 else 1.0)
 		if train_t[b] < 10.0:
 			continue
 		if b.stock.get("weapon", 0) > 0 and b.stock.get("bread", 0) > 0 and main.free_people > 0:
@@ -477,6 +502,8 @@ func _train(delta: float) -> void:
 			var tt: int = main.train_type
 			if tt == 3 and main.count_done(BuildingScript.Kind.STABLE) == 0:
 				tt = 0
+			if tt == 4 and not main.storage.take("iron"):
+				tt = 2      # bez żelaza – zwykły łucznik
 			s.set_type(tt)
 			s.set_meta("t", "Żołnierz")
 			s.position = b.door_position()

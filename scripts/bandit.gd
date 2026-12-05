@@ -13,6 +13,7 @@ var loot := 0
 var foe = null
 var attack_t := 0.0
 var army := false                # E6: żołnierz wrogiej wioski (wojna)
+var ram := false                 # taran oblężniczy: wolny, ale szybko wyłamuje mury i bramy
 var wall_t := 0.0
 
 
@@ -36,9 +37,34 @@ func _walk(delta: float, target: Vector3, speed: float) -> bool:
 			position = old
 			wall_t += delta
 			arm_r.rotation.x = 1.2 + sin(wall_t * 9.0) * 1.0
-			W.damage(s, delta * (5.0 if army else 3.0))
+			W.damage(s, delta * (18.0 if ram else (5.0 if army else 3.0)))
 			return false
 	return r
+
+
+## Taran: belka z okutym czołem na kołach, pod daszkiem z desek.
+func make_ram() -> void:
+	ram = true
+	hp = 14
+	var r := Node3D.new()
+	add_child(r)
+	var parts := [[Vector3(0.7, 0.5, 2.2), Vector3(0, 0.55, 0), Color(0.45, 0.30, 0.16)],
+		[Vector3(0.24, 0.24, 2.6), Vector3(0, 0.7, -0.2), Color(0.55, 0.36, 0.20)],
+		[Vector3(0.3, 0.3, 0.2), Vector3(0, 0.7, -1.5), Color(0.45, 0.47, 0.50)],
+		[Vector3(0.9, 0.08, 2.3), Vector3(0, 1.25, 0), Color(0.62, 0.45, 0.26)]]
+	for wz in [-0.8, 0.8]:
+		for wx in [-0.42, 0.42]:
+			parts.append([Vector3(0.1, 0.5, 0.5), Vector3(wx, 0.25, wz), Color(0.30, 0.20, 0.12)])
+	for pt in parts:
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = pt[0]
+		var m := StandardMaterial3D.new()
+		m.albedo_color = pt[2]
+		bm.material = m
+		mi.mesh = bm
+		mi.position = pt[1]
+		r.add_child(mi)
 
 
 func hurt(dmg: int) -> void:
@@ -59,7 +85,7 @@ func tick(delta: float) -> void:
 		state = State.FIGHT
 	match state:
 		State.GO_STEAL:
-			if _walk(delta, combat.main.storage.drop_point(), SPEED):
+			if _walk(delta, combat.main.storage.drop_point(), SPEED * (0.55 if ram else 1.0)):
 				loot = combat.steal(3)
 				if army:
 					combat.main.war.army_sack(self)

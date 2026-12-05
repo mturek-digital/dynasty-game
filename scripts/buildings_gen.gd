@@ -1544,3 +1544,182 @@ static func castle(rng: RandomNumberGenerator) -> Dictionary:
 		for x in range(1, 13):
 			v[Vector3i(x, y, -4)] = Color(0.20, 0.30, 0.65) if (y < 70 and y > 61) or x % 4 else Color(0.90, 0.75, 0.30)
 	return _ret(v, glow, 74, Vector2(5.0, 5.0), Vector3(0, 0, 2.9))
+
+
+# ======================= ROZBUDOWA 6.12: plac ćwiczeń, żelazo, myśliwy, rybak =======================
+
+## Plac ćwiczeń (4,0 x 3,0 m): ubita ziemia, płotek, kukły, tarcze strzeleckie, stojak z bronią, ławka.
+static func training_ground(rng: RandomNumberGenerator) -> Dictionary:
+	var v := {}
+	var glow := {}
+	for x in range(-20, 20):
+		for z in range(-15, 15):
+			v[Vector3i(x, 0, z)] = j(rng, Color(0.58, 0.46, 0.30), 0.05)
+	for x in range(-20, 20):
+		for z in [-15, 14]:
+			if x % 4 == 0:
+				box(v, rng, Vector3i(x, 1, z), Vector3i(x, 6, z), BEAM, 0.03)
+			v[Vector3i(x, 5, z)] = j(rng, LOG_B, 0.03)
+	for z in range(-15, 15):
+		if z < -3 or z > 3:
+			for x in [-20, 19]:
+				if z % 4 == 0:
+					box(v, rng, Vector3i(x, 1, z), Vector3i(x, 6, z), BEAM, 0.03)
+				v[Vector3i(x, 5, z)] = j(rng, LOG_B, 0.03)
+	# kukły
+	for dx in [-12, -4]:
+		box(v, rng, Vector3i(dx, 1, -6), Vector3i(dx, 14, -6), BEAM, 0.03)
+		box(v, rng, Vector3i(dx - 4, 11, -6), Vector3i(dx + 4, 11, -6), BEAM, 0.03)
+		box(v, rng, Vector3i(dx - 2, 7, -7), Vector3i(dx + 2, 14, -5), Color(0.85, 0.75, 0.50), 0.05)
+		box(v, rng, Vector3i(dx - 1, 15, -7), Vector3i(dx + 1, 17, -5), Color(0.80, 0.70, 0.45), 0.05)
+	# tarcze strzeleckie
+	for dz in [-8, 2]:
+		box(v, rng, Vector3i(14, 1, dz + 2), Vector3i(14, 7, dz + 2), BEAM, 0.03)
+		for y in range(6, 15):
+			for z in range(dz, dz + 5):
+				var d := Vector2(y - 10, z - dz - 2).length()
+				v[Vector3i(15, y, z)] = Color(0.85, 0.20, 0.15) if d < 1.2 or (d > 2.2 and d < 3.0) else Color(0.95, 0.92, 0.85)
+	# stojak z bronią
+	box(v, rng, Vector3i(-2, 1, 8), Vector3i(8, 1, 9), BEAM, 0.03)
+	box(v, rng, Vector3i(-2, 9, 8), Vector3i(8, 9, 9), BEAM, 0.03)
+	for x in range(-1, 8, 2):
+		box(v, rng, Vector3i(x, 2, 8), Vector3i(x, 13, 8), Color(0.55, 0.36, 0.18), 0.03)
+		v[Vector3i(x, 14, 8)] = Color(0.75, 0.78, 0.82)
+	# ławka
+	box(v, rng, Vector3i(-16, 1, 8), Vector3i(-8, 3, 10), LOG_A, 0.04)
+	return _ret(v, glow, 14, Vector2(4.0, 3.0), Vector3(0, 0, 1.7), {"work_pos": Vector3(-0.8, 0, -0.2)})
+
+
+## Kopalnia (3,0 x 2,4 m): wejście w skałę z drewnianą ramą, tory, wózek z rudą.
+static func mine(rng: RandomNumberGenerator) -> Dictionary:
+	var v := {}
+	var glow := {}
+	var rock := Color(0.46, 0.44, 0.42)
+	for x in range(-15, 15):
+		for z in range(-12, 4):
+			var h := int(22.0 - absf(x) * 0.7 - maxf(0.0, z + 2) * 2.0 + rng.randf_range(0.0, 2.0))
+			for y in range(0, maxi(h, 1)):
+				v[Vector3i(x, y, z)] = j(rng, rock if (x * 3 + y + z) % 5 else rock.darkened(0.15), 0.05)
+	# żyły rudy
+	for k in 16:
+		var p := Vector3i(rng.randi_range(-12, 12), rng.randi_range(3, 14), rng.randi_range(-4, 2))
+		if v.has(p):
+			v[p] = j(rng, Color(0.62, 0.32, 0.20), 0.05)
+	# wejście z ramą
+	for x in range(-4, 5):
+		for y in range(1, 13):
+			for z in range(-8, 4):
+				v.erase(Vector3i(x, y, z))
+	for x in range(-4, 5):
+		for y in range(1, 13):
+			v[Vector3i(x, y, -9)] = Color(0.08, 0.07, 0.06)
+	for x in [-5, 5]:
+		box(v, rng, Vector3i(x, 0, 3), Vector3i(x, 13, 3), BEAM, 0.03)
+	box(v, rng, Vector3i(-6, 13, 3), Vector3i(6, 14, 3), BEAM, 0.03)
+	glow[Vector3i(-6, 10, 4)] = Color(1.0, 0.7, 0.3)
+	# tory i wózek
+	for z in range(-8, 14):
+		v[Vector3i(-2, 0, z)] = Color(0.35, 0.33, 0.32)
+		v[Vector3i(2, 0, z)] = Color(0.35, 0.33, 0.32)
+		if z % 3 == 0:
+			box(v, rng, Vector3i(-3, 0, z), Vector3i(3, 0, z), Color(0.45, 0.30, 0.16), 0.03)
+	box(v, rng, Vector3i(-3, 1, 8), Vector3i(3, 5, 12), Color(0.40, 0.26, 0.14), 0.04)
+	box(v, rng, Vector3i(-2, 5, 9), Vector3i(2, 6, 11), Color(0.62, 0.32, 0.20), 0.06)
+	return _ret(v, glow, 20, Vector2(3.0, 2.4), Vector3(0, 0, 1.4), {"work_pos": Vector3(0, 0, 0.6)})
+
+
+## Mielerz węglarza (2,4 x 2,4 m): kopiec przykryty darnią z dymiącym szczytem, stos drewna, szałas.
+static func charcoal_kiln(rng: RandomNumberGenerator) -> Dictionary:
+	var v := {}
+	var glow := {}
+	for x in range(-12, 12):
+		for z in range(-12, 12):
+			v[Vector3i(x, 0, z)] = j(rng, Color(0.30, 0.26, 0.22), 0.05)
+			var d := Vector2(x + 2, z + 1).length()
+			var h := int(10.0 - d * 1.1)
+			for y in range(1, h):
+				v[Vector3i(x, y, z)] = j(rng, Color(0.34, 0.30, 0.22) if y < h - 1 else Color(0.36, 0.42, 0.18), 0.05)
+	for x in range(-3, 0):
+		for z in range(-2, 1):
+			glow[Vector3i(x, 9, z)] = Color(1.0, 0.45, 0.15)
+	# stos drewna
+	for k in 4:
+		box(v, rng, Vector3i(6, 1 + k * 2, -10 + k), Vector3i(11, 2 + k * 2, -9 + k), LOG_A, 0.05)
+	return _ret(v, glow, 10, Vector2(2.4, 2.4), Vector3(0.6, 0, 1.4), {"work_pos": Vector3(0.6, 0, 0.6), "smoke_pos": Vector3(-0.15, 1.0, -0.05)})
+
+
+## Huta (2,8 x 2,6 m): kamienny piec z czerwonym żarem, miech, kamienne ściany pod łupkowym dachem.
+static func smelter(rng: RandomNumberGenerator) -> Dictionary:
+	var v := {}
+	var glow := {}
+	box(v, rng, Vector3i(-14, 0, -13), Vector3i(13, 0, 12), STONE.darkened(0.1), 0.05)
+	_stone_walls(v, rng, -13, 12, -12, 11, 1, 16, STONE)
+	for x in range(-4, 4):
+		for y in range(1, 13):
+			v.erase(Vector3i(x, y, 11))
+	var top := slate_roof(v, rng, -15, 14, -14, 13, 16, true)
+	# piec
+	for y in range(1, top + 8):
+		var r := 5 if y < 10 else 3
+		for x in range(-r, r + 1):
+			for z in range(-r, r + 1):
+				if absi(x) == r or absi(z) == r:
+					v[Vector3i(x + 6, y, z - 5)] = j(rng, Color(0.55, 0.40, 0.32), 0.06)
+	for x in range(3, 10):
+		for z in range(-8, -1):
+			glow[Vector3i(x, 3, z)] = Color(1.0, 0.40, 0.10)
+	glow[Vector3i(6, 5, 1)] = Color(1.0, 0.55, 0.20)
+	# miech i kowadło
+	box(v, rng, Vector3i(-9, 1, -6), Vector3i(-5, 4, -2), Color(0.45, 0.28, 0.15), 0.04)
+	box(v, rng, Vector3i(-8, 1, 4), Vector3i(-6, 4, 6), Color(0.45, 0.30, 0.18))
+	box(v, rng, Vector3i(-9, 5, 4), Vector3i(-5, 6, 6), Color(0.30, 0.30, 0.33), 0.02)
+	return _ret(v, glow, top, Vector2(2.8, 2.6), Vector3(0, 0, 1.5), {"work_pos": Vector3(-0.3, 0, 0.2), "smoke_pos": Vector3(0.6, (top + 9) * 0.1, -0.5)})
+
+
+## Chata myśliwego (2,4 x 2,2 m): mała chata z bali, poroże nad drzwiami, suszące się skóry.
+static func hunter_hut(rng: RandomNumberGenerator) -> Dictionary:
+	var v := {}
+	var glow := {}
+	box(v, rng, Vector3i(-12, 0, -11), Vector3i(11, 0, 10), STONE, 0.06)
+	log_walls(v, rng, -10, 9, -9, 8, 1, 14)
+	_door(v, rng, -2, 2, 8, 10, false)
+	window(v, glow, rng, 4, 6, 8, 4, 4, false)
+	var top := slate_roof(v, rng, -12, 11, -11, 10, 15, true, Color(0.45, 0.33, 0.20), Color(0.40, 0.29, 0.17), 0.2)
+	# poroże
+	for k in [-1, 1]:
+		box(v, rng, Vector3i(k * 1, 12, 9), Vector3i(k * 3, 12, 9), Color(0.90, 0.85, 0.72), 0.03)
+		box(v, rng, Vector3i(k * 3, 13, 9), Vector3i(k * 3, 15, 9), Color(0.90, 0.85, 0.72), 0.03)
+	# rama ze skórami
+	box(v, rng, Vector3i(12, 0, -6), Vector3i(12, 11, -6), BEAM, 0.03)
+	box(v, rng, Vector3i(12, 0, 4), Vector3i(12, 11, 4), BEAM, 0.03)
+	box(v, rng, Vector3i(12, 11, -6), Vector3i(12, 11, 4), BEAM, 0.03)
+	box(v, rng, Vector3i(13, 4, -5), Vector3i(13, 10, -1), Color(0.60, 0.42, 0.25), 0.06)
+	box(v, rng, Vector3i(13, 5, 0), Vector3i(13, 10, 3), Color(0.52, 0.36, 0.22), 0.06)
+	return _ret(v, glow, top, Vector2(2.4, 2.2), Vector3(0, 0, 1.2), {"smoke_pos": Vector3(-0.6, (top + 3) * 0.1, -0.5)})
+
+
+## Chata rybaka (2,4 x 2,2 m): chata z desek, sieci na stojaku, łódka, beczka.
+static func fisher_hut(rng: RandomNumberGenerator) -> Dictionary:
+	var v := {}
+	var glow := {}
+	box(v, rng, Vector3i(-12, 0, -11), Vector3i(11, 0, 10), Color(0.62, 0.50, 0.34), 0.05)
+	_plank_walls(v, rng, -10, 7, -9, 6, 1, 13)
+	_door(v, rng, -3, 0, 6, 10, false)
+	window(v, glow, rng, 2, 6, 6, 4, 4, false)
+	var top := slate_roof(v, rng, -12, 9, -11, 8, 14, true, Color(0.55, 0.45, 0.28), Color(0.50, 0.40, 0.24), 0.05)
+	# sieci
+	for x in [9, 12]:
+		box(v, rng, Vector3i(x, 0, -8), Vector3i(x, 10, -8), BEAM, 0.03)
+	for x in range(9, 13):
+		for y in range(3, 10):
+			if (x + y) % 2 == 0:
+				v[Vector3i(x, y, -8)] = Color(0.80, 0.78, 0.70)
+	# łódka
+	for x in range(-8, 8):
+		var w := 3 - absi(x) / 3
+		for z in range(-w, w + 1):
+			v[Vector3i(x, 1, z + 10)] = j(rng, Color(0.50, 0.32, 0.18), 0.04)
+			if absi(z) == w:
+				v[Vector3i(x, 2, z + 10)] = j(rng, Color(0.45, 0.28, 0.15), 0.04)
+	box(v, rng, Vector3i(9, 1, 2), Vector3i(11, 5, 4), Color(0.55, 0.36, 0.20), 0.05)
+	return _ret(v, glow, top, Vector2(2.4, 2.2), Vector3(-0.15, 0, 1.0))

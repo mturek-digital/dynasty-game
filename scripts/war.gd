@@ -171,6 +171,20 @@ func _enemy_attack(i: int) -> void:
 		main.combat.add_child(b)
 		main.combat.bandits.append(b)
 		enemy_army.append(b)
+	# oblężenie: na osadę z murami wróg przyciąga taran
+	var siege: bool = main.walls != null and main.walls.segs.size() > 0
+	if siege:
+		var rb := BanditScript.new()
+		rb.combat = main.combat
+		rb.main = main
+		rb.army = true
+		rb.shirt = (p["color"] as Color)
+		rb.home = Vector3(start.x, 0, start.y)
+		rb.position = Vector3(start.x - 1.5, 0, start.y - 1.5)
+		main.combat.add_child(rb)
+		rb.make_ram()
+		main.combat.bandits.append(rb)
+		enemy_army.append(rb)
 	if main.dynasty and not main.dynasty.allies().is_empty():
 		var ally: Dictionary = W.provinces[main.dynasty.allies()[0]]
 		for k in 3:
@@ -184,8 +198,8 @@ func _enemy_attack(i: int) -> void:
 			main.combat.soldiers.append(s)
 		main.combat._assign_slots()
 		main.notify("Sojusznik %s przysyła 3 włóczników na pomoc!" % ally["name"], Color(0.75, 0.95, 0.65))
-	main.sim.send_messenger("WOJNA! %s z wioski %s wysłał na nas %d wojowników. Nadchodzą od strony %s – przygotuj mury, bramy i wojsko!" % [
-		main.sim.village(i).get("ruler", "Władca"), p["name"], n, _dir_name(dir)], "war")
+	main.sim.send_messenger("WOJNA! %s z wioski %s wysłał na nas %d wojowników%s. Nadchodzą od strony %s – przygotuj mury, bramy i wojsko!" % [
+		main.sim.village(i).get("ruler", "Władca"), p["name"], n, " i TARAN – to oblężenie" if siege else "", _dir_name(dir)], "war")
 
 
 func _dir_name(d: Vector2) -> String:
