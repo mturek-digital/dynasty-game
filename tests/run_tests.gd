@@ -1397,6 +1397,25 @@ func _expansion_tests() -> void:
 	main.simulate(0.1)
 	check(C.rally.distance_to(H.position) < 3.0, "miejsce zbiórki drużyny jest przy władcy")
 	C.toggle_follow()
+	# 2. dźwięk, muzyka, pogoda
+	var A = main.ambience
+	var tm := Time.get_ticks_msec()
+	A.wait_ready()
+	check(A.music_ready and A.music.size() == 3 and A.loops.size() == 3, "muzyka dzień / noc / walka i szumy wygenerowane (%d ms)" % (Time.get_ticks_msec() - tm))
+	check(A.sounds.size() >= 6 and A.music["day"].get_length() > 10.0, "odgłosy: siekiera, piła, miecz, ptaki, grzmot, kroki")
+	A.set_weather(A.Weather.RAIN)
+	check(main.raining() and main.clock_text().contains("deszcz"), "pogoda: deszcz (widać w zegarze)")
+	A.set_weather(A.Weather.FOG)
+	A.frame_tick(0.1)
+	check(main.env.fog_enabled and main.env.fog_density > 0.01, "pogoda: mgła")
+	A.set_weather(A.Weather.STORM)
+	A.next_flash = 0.0
+	A.sim_tick(0.1)
+	check(A.flash_t > 0.0, "burza: błyskawica")
+	A.set_weather(A.Weather.CLEAR)
+	A.fog_morning = false
+	A.frame_tick(0.1)
+	check(not main.env.fog_enabled, "pogodnie: bez mgły")
 
 
 

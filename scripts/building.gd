@@ -260,8 +260,8 @@ func _burn(delta: float) -> void:
 	burn_t += delta
 	if fire_light:
 		fire_light.light_energy = 2.0 + sin(burn_t * 17.0) * 0.6 + sin(burn_t * 7.3) * 0.4
-	if main.well_near(position, 9.0):
-		douse_t += delta
+	if main.well_near(position, 9.0) or main.raining():
+		douse_t += delta * (1.0 if main.well_near(position, 9.0) else 0.6)   # deszcz też gasi
 		if douse_t >= DOUSE_TIME:
 			extinguish()
 			main.notify("Ugaszono pożar: %s (woda ze studni)." % NAMES[kind], Color(0.65, 0.85, 1.0))
@@ -310,11 +310,13 @@ func tick(delta: float) -> void:
 		wheel.rotation.z += delta * (1.2 if working else 0.3)
 	if blade and working:
 		blade.rotation.z += delta * 25.0
+		if main.ambience:
+			main.ambience.work_sound(self, "saw", 1.8)
 	if sails:
 		sails.rotation.z += delta * (1.4 if working else 0.15)
 	for f in fields:
 		if f[1] == 1 and main.season() != 3:   # zimą zboże nie rośnie
-			f[2] += delta
+			f[2] += delta * (1.3 if main.raining() else 1.0)   # deszcz podlewa pola
 			var stage := 1 + int(f[2] / main.FIELD_GROW_TIME * 2.0)
 			if f[2] >= main.FIELD_GROW_TIME:
 				f[1] = 2

@@ -580,6 +580,21 @@ func _build_help(root: Control) -> void:
 	gopt.item_selected.connect(func(i): main.set_graphics(i))
 	grow.add_child(gopt)
 	grow.add_child(_label("F3 – licznik klatek (FPS)", 14))
+	var arow := HBoxContainer.new()
+	arow.add_theme_constant_override("separation", 14)
+	col.add_child(arow)
+	var cm := CheckBox.new()
+	cm.text = "Muzyka"
+	cm.button_pressed = main.music_on
+	cm.focus_mode = Control.FOCUS_NONE
+	arow.add_child(cm)
+	var ce := CheckBox.new()
+	ce.text = "Dźwięki"
+	ce.button_pressed = main.sound_on
+	ce.focus_mode = Control.FOCUS_NONE
+	arow.add_child(ce)
+	cm.toggled.connect(func(on): main.set_audio(on, ce.button_pressed))
+	ce.toggled.connect(func(on): main.set_audio(cm.button_pressed, on))
 
 
 var fps_label: Label

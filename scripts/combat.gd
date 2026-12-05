@@ -88,8 +88,8 @@ func hero_target(from: Vector3, r: float) -> bool:
 
 func wolf_bite_hero(_w) -> void:
 	main.hero.hurt(1.4)
-	if main.sfx:
-		main.sfx.play("hit")
+	if main.ambience:
+		main.ambience.play_at("hit", main.hero.position, -8.0)
 
 
 func find_prey(from: Vector3, r: float):

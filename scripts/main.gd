@@ -33,6 +33,7 @@ const WarScript = preload("res://scripts/war.gd")
 const DynastyScript = preload("res://scripts/dynasty.gd")
 const StoryScript = preload("res://scripts/story.gd")
 const SfxScript = preload("res://scripts/sfx.gd")
+const AmbienceScript = preload("res://scripts/ambience.gd")
 const MenuScript = preload("res://scripts/menu.gd")
 static var show_menu := true          # menu główne na start (testy, zrzuty: false)
 static var world_seed := 2026
@@ -41,6 +42,7 @@ static var s_year_days := 4
 var threat := 1.0
 var year_days := 4
 var sfx: Node
+var ambience: Node     # dźwięk, muzyka, pogoda
 var menu: CanvasLayer
 var story: Node
 const WALL_MODE := 102
@@ -348,6 +350,12 @@ func _ready() -> void:
 	sfx = SfxScript.new()
 	sfx.name = "Sfx"
 	add_child(sfx)
+	ambience = AmbienceScript.new()
+	ambience.name = "Ambience"
+	add_child(ambience)
+	ambience.setup(self)
+	ambience.music_on = music_on
+	ambience.sound_on = sound_on
 	if show_menu and pending_state == null:
 		menu = MenuScript.new()
 		add_child(menu)
@@ -479,18 +487,24 @@ func _setup_hud() -> void:
 const SETTINGS_PATH := "user://ustawienia.cfg"
 const GFX_NAMES := ["Niska", "Średnia", "Wysoka"]
 static var gfx_quality := 2     # 2 = Wysoka (pełny wygląd z konceptów)
+static var music_on := true
+static var sound_on := true
 
 
 func load_settings() -> void:
 	var cf := ConfigFile.new()
 	if cf.load(SETTINGS_PATH) == OK:
 		gfx_quality = clampi(int(cf.get_value("grafika", "jakosc", 2)), 0, 2)
+		music_on = bool(cf.get_value("dzwiek", "muzyka", true))
+		sound_on = bool(cf.get_value("dzwiek", "efekty", true))
 	apply_graphics(gfx_quality)
 
 
 func save_settings() -> void:
 	var cf := ConfigFile.new()
 	cf.set_value("grafika", "jakosc", gfx_quality)
+	cf.set_value("dzwiek", "muzyka", music_on)
+	cf.set_value("dzwiek", "efekty", sound_on)
 	cf.save(SETTINGS_PATH)
 
 
@@ -515,6 +529,17 @@ func set_graphics(q: int) -> void:
 	apply_graphics(q)
 	save_settings()
 	notify("Grafika: %s" % GFX_NAMES[gfx_quality], Color(0.75, 0.85, 1.0))
+
+
+func set_audio(music: bool, effects: bool) -> void:
+	music_on = music
+	sound_on = effects
+	if ambience:
+		ambience.music_on = music
+		ambience.sound_on = effects
+	if sfx:
+		sfx.enabled = effects
+	save_settings()
 
 
 func set_speed(sp: int) -> void:
@@ -564,6 +589,8 @@ func _process(delta: float) -> void:
 			d.x += 1
 		hero.control(minf(delta, 0.05), d, Input.is_key_pressed(KEY_SHIFT), rig.rotation.y)
 	_apply_daylight()
+	if ambience:
+		ambience.frame_tick(delta)
 	if world and stream_world and rig:
 		world.update(rig.position, clampf(rig.zoom * 2.2, 40.0, 100.0))
 	ui_timer -= delta
@@ -574,6 +601,8 @@ func _process(delta: float) -> void:
 
 ## Jeden krok symulacji (używany też przez testy).
 func simulate(delta: float) -> void:
+	if ambience:
+		ambience.sim_tick(delta)
 	if hero:
 		hero.combat_tick(delta)
 		if hero.hp <= 0.0 and not in_cave:
@@ -701,7 +730,14 @@ func _apply_daylight() -> void:
 
 func clock_text() -> String:
 	var minutes := int(day_time * 24.0 * 60.0)
-	return "D%d %s %02d:%02d" % [day, SEASONS[season()], minutes / 60, minutes % 60]
+	var w := ""
+	if ambience and ambience.weather != 0:
+		w = " · " + ambience.WEATHER_NAMES[ambience.weather]
+	return "D%d %s %02d:%02d%s" % [day, SEASONS[season()], minutes / 60, minutes % 60, w]
+
+
+func raining() -> bool:
+	return ambience != null and ambience.raining()
 
 
 ## Pora roku: 0 wiosna, 1 lato, 2 jesień, 3 zima.
@@ -2198,8 +2234,8 @@ func hero_attack() -> bool:
 		return false
 	hero._face(best.position)
 	best.hurt(maxi(1, int(round(hero.attack_power() / 4.0))))
-	if sfx:
-		sfx.play("hit")
+	if ambience:
+		ambience.play("hit", -6.0)
 	if best.hp <= 0:
 		hero.gain_xp(10)
 	return true

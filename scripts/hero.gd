@@ -226,7 +226,10 @@ func control(delta: float, dir: Vector2, run: bool, cam_yaw: float) -> void:
 			return
 	_face(target)
 	position = target
+	var old_phase := walk_phase
 	walk_phase += delta * sp * 6.0
+	if main.ambience and int(old_phase / PI) != int(walk_phase / PI):
+		main.ambience.play_at("step", position, -20.0 if not mounted else -14.0)
 	_animate_walk(false)
 	cape.rotation.x = lerpf(cape.rotation.x, 0.18 if run else 0.08, minf(1.0, delta * 6.0))
 	reveal_t -= delta
