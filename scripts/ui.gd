@@ -175,7 +175,7 @@ func _build_top_bar(root: Control) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 7)
 	panel.add_child(row)
-	for g in ["log", "plank", "stone", "wheat", "flour", "bread", "weapon"]:
+	for g in ["log", "plank", "stone", "wheat", "flour", "bread", "weapon", "meat", "fish", "ore", "coal", "iron"]:
 		var chip := HBoxContainer.new()
 		chip.add_theme_constant_override("separation", 5)
 		var sw := ColorRect.new()
@@ -1250,7 +1250,10 @@ func refresh() -> void:
 	if map_wait and map_panel.visible and main.world and main.world.poll_world_map():
 		_update_world_map()
 	for g in good_labels:
-		good_labels[g].text = "%d" % main.storage.amount(g)
+		var am: int = main.storage.amount(g)
+		good_labels[g].text = "%d" % am
+		if g in ["meat", "fish", "ore", "coal", "iron"]:
+			good_labels[g].get_parent().visible = am > 0     # nowe towary – widoczne, gdy są w magazynie
 	people_label.text = "Ludzie %d/%d (wolni %d, wojsko %d)" % [main.population(), main.housing(), main.free_people, main.combat.soldiers.size()]
 	explored_label.text = ""
 	clock_label.text = main.clock_text()

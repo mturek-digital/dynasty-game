@@ -16,7 +16,9 @@ const HOME_C := Vector2(32, 32)
 const BASE := WorldGen.BASE
 const PROV_GRID := 5                 # 5 x 5 = 25 prowincji, ok. 410 m na bok
 
-enum T { LAND, LAKE, BEACH, MOUNTAIN, RIVER }
+enum T { LAND, LAKE, BEACH, MOUNTAIN, RIVER, SWAMP }
+enum Biome { MEADOW, SWAMP, HEATH, ROCKY }
+const BIOME_NAMES := ["łąki i lasy", "bagna", "wrzosowisko", "skaliste wzgórza"]
 enum Owner { FREE, PLAYER, VILLAGE, BANDITS }
 
 const PROV_NAMES := ["Kostkowo", "Bagienna Dolina", "Kruczy Gród", "Wilcze Wzgórza", "Złoty Bród", "Sosnowa Kraina",
@@ -36,6 +38,8 @@ var n_lake := FastNoiseLite.new()
 var n_river := FastNoiseLite.new()
 var n_warp := FastNoiseLite.new()
 var n_hill := FastNoiseLite.new()
+var n_biome := FastNoiseLite.new()
+var n_biome2 := FastNoiseLite.new()
 var n_band: FastNoiseLite
 var cave_sites: Array = []           # wejścia do jaskiń (Vector3) – za każdym wzgórze
 var chunks := {}                     # Vector2i -> Node3D
@@ -73,6 +77,12 @@ func setup(m: Node, s: int) -> void:
 	n_hill.seed = s + 7
 	n_hill.frequency = 0.011
 	n_hill.fractal_octaves = 3
+	n_biome.seed = s + 11
+	n_biome.frequency = 0.0035
+	n_biome.fractal_octaves = 2
+	n_biome2.seed = s + 12
+	n_biome2.frequency = 0.0035
+	n_biome2.fractal_octaves = 2
 	WorldGen.world_seed = s
 	n_band = WorldGen.band_noise()
 	_make_provinces()
@@ -149,7 +159,33 @@ func sample(x: float, z: float) -> Vector2i:
 			return Vector2i(T.LAKE, BASE - 3 if lk > 0.6 else BASE - 2)
 		if lk > 0.46:
 			return Vector2i(T.BEACH, BASE)
+		var bi := biome(x, z)
+		if bi == Biome.SWAMP and n_detail.get_noise_2d(x * 0.6, z * 0.6) > 0.12:
+			return Vector2i(T.SWAMP, BASE - 1)       # mętna, płytka woda – da się brodzić
+		if bi == Biome.ROCKY:
+			var rk := n_detail.get_noise_2d(x * 0.35, z * 0.35)
+			if rk > 0.22:
+				var hh := 2 + int((rk - 0.22) * 40.0)
+				if hh >= 4:
+					return Vector2i(T.MOUNTAIN, BASE + hh)    # skalna turnia – nie do przejścia
+				return Vector2i(T.LAND, BASE + hh)        # niski próg skalny
 	return Vector2i(T.LAND, BASE)
+
+
+## Kraina poza okolicą doliny: bagna, wrzosowiska, skaliste wzgórza albo zwykłe łąki z lasami.
+func biome(x: float, z: float) -> int:
+	var dh := Vector2(x, z).distance_to(HOME_C)
+	if dh < 130.0:
+		return Biome.MEADOW
+	var a := n_biome.get_noise_2d(x, z)
+	var b := n_biome2.get_noise_2d(x, z)
+	if a > 0.28:
+		return Biome.SWAMP
+	if a < -0.30:
+		return Biome.HEATH
+	if b > 0.30:
+		return Biome.ROCKY
+	return Biome.MEADOW
 
 
 ## Okolica wioski albo obozu (bez rzek i jezior).
@@ -171,17 +207,24 @@ func walkable(p: Vector3) -> bool:
 	if not WORLD.grow(-1.0).has_point(Vector2(p.x, p.z)):
 		return false
 	var s := sample(p.x, p.z)
-	return s.x == T.LAND or s.x == T.BEACH or s.x == T.RIVER
+	return s.x == T.LAND or s.x == T.BEACH or s.x == T.RIVER or s.x == T.SWAMP
 
 
 func is_river(p: Vector3) -> bool:
-	return sample(p.x, p.z).x == T.RIVER
+	var t := sample(p.x, p.z).x
+	return t == T.RIVER or t == T.SWAMP     # bagno też spowalnia
 
 
 func color_for(s: Vector2i, x: float, z: float, rng: RandomNumberGenerator) -> Color:
 	match s.x:
 		T.MOUNTAIN:
 			var e := s.y - BASE
+			if e < 20 and biome(x, z) == Biome.ROCKY:
+				return WorldGen.jitter(rng, Color(0.56, 0.55, 0.52) if (int(x * 5.0) + int(z * 5.0) + e) % 4 else Color(0.48, 0.47, 0.45), 0.05)
+			if e <= 14 and biome(x, z) == Biome.HEATH and n_detail.get_noise_2d(x * 1.3, z * 1.3) > 0.05:
+				return WorldGen.jitter(rng, Color(0.56, 0.32, 0.55), 0.05)
+			if e <= 14 and biome(x, z) == Biome.SWAMP:
+				return WorldGen.jitter(rng, Color(0.34, 0.40, 0.15), 0.04)
 			if e > 62:
 				return WorldGen.jitter(rng, Color(0.93, 0.95, 0.97), 0.03)
 			if e > 28:
@@ -197,8 +240,27 @@ func color_for(s: Vector2i, x: float, z: float, rng: RandomNumberGenerator) -> C
 			return WorldGen.jitter(rng, Color(0.33, 0.52, 0.76).lerp(Color(0.52, 0.70, 0.88), wave * 0.5), 0.02)
 		T.BEACH:
 			return WorldGen.jitter(rng, Color(0.84, 0.77, 0.56), 0.04)
+		T.SWAMP:
+			if rng.randf() < 0.06:
+				return Color(0.30, 0.50, 0.18)          # liście grzybieni
+			return WorldGen.jitter(rng, Color(0.20, 0.31, 0.27).lerp(Color(0.28, 0.40, 0.33), rng.randf() * 0.5), 0.02)
 	var n := n_detail.get_noise_2d(x * 0.4, z * 0.4)
 	var c := WorldGen.jitter(rng, Color(0.44, 0.55, 0.12), 0.03).lerp(Color(0.52, 0.62, 0.17), smoothstep(-0.1, 0.35, n) * 0.85)
+	match biome(x, z):
+		Biome.SWAMP:
+			c = WorldGen.jitter(rng, Color(0.30, 0.37, 0.12), 0.03).lerp(Color(0.38, 0.40, 0.18), smoothstep(-0.2, 0.3, n) * 0.8)
+		Biome.HEATH:
+			var hn := n_detail.get_noise_2d(x * 1.3, z * 1.3)
+			if hn > 0.05:
+				c = WorldGen.jitter(rng, Color(0.56, 0.32, 0.55), 0.05).lerp(Color(0.68, 0.42, 0.62), rng.randf() * 0.4)
+			else:
+				c = WorldGen.jitter(rng, Color(0.46, 0.48, 0.20), 0.04)
+		Biome.ROCKY:
+			var rn := n_detail.get_noise_2d(x * 0.35, z * 0.35)
+			if s.y > BASE or rn > 0.15:
+				c = WorldGen.jitter(rng, Color(0.52, 0.51, 0.48), 0.06)
+			else:
+				c = WorldGen.jitter(rng, Color(0.42, 0.48, 0.24), 0.04)
 	if n_forest.get_noise_2d(x, z) > 0.22:
 		c = c.darkened(0.12)
 	return c
@@ -264,15 +326,62 @@ func _build(k: Vector2i) -> void:
 						md.quad(Vector3(xi * CELL, nh, zi * CELL), VB.FACE_CORNERS[fi], Vector3(dir), c.darkened(0.12), Vector3(CELL, h - nh, CELL))
 	# kępki, kamyki i kwiaty jako pojedyncze kostki
 	var decor := {}
+	var boulders := PackedVector2Array()
 	for t in 900:
 		var xi := rng.randi_range(0, N - 1)
 		var zi := rng.randi_range(0, N - 1)
 		var i := zi * N + xi
-		if skip[i] == 1 or types[(zi + 1) * M + xi + 1] != T.LAND:
+		var ty: int = types[(zi + 1) * M + xi + 1]
+		if skip[i] == 1 or (ty != T.LAND and ty != T.SWAMP):
+			continue
+		if ty == T.SWAMP and t % 3 != 0:
 			continue
 		var cx := xi * CELL + rng.randi_range(0, 1)
 		var cz := zi * CELL + rng.randi_range(0, 1)
 		var top := hts[(zi + 1) * M + xi + 1]
+		var wx := o.x + (xi + 0.5) * CELL * 0.1
+		var wz := o.y + (zi + 0.5) * CELL * 0.1
+		var bio := biome(wx, wz)
+		if bio == Biome.HEATH and t % 2 == 0:
+			# kępki wrzosu
+			var hc := WorldGen.jitter(rng, Color(0.62, 0.34, 0.58), 0.05)
+			decor[Vector3i(cx, top, cz)] = hc
+			decor[Vector3i(cx + 1, top, cz)] = hc.darkened(0.1)
+			if t % 4 == 0:
+				decor[Vector3i(cx, top + 1, cz)] = hc.lightened(0.1)
+			continue
+		if bio == Biome.SWAMP and t % 3 == 0:
+			# sitowie i pałki
+			for y in 3 + t % 3:
+				decor[Vector3i(cx, top + y, cz)] = WorldGen.jitter(rng, Color(0.36, 0.45, 0.16), 0.04)
+			if t % 2 == 0:
+				decor[Vector3i(cx, top + 3 + t % 3, cz)] = Color(0.38, 0.24, 0.12)
+			continue
+		if bio == Biome.ROCKY and t % 25 == 0:
+			# głazy: zaokrąglone bryły 4–7 kostek, 3–7 wysokości
+			var br := 2 + t % 2
+			var bh := 3 + rng.randi_range(0, 4)
+			for gx in range(-br, br + 1):
+				for gz in range(-br, br + 1):
+					var dd := Vector2(gx, gz).length() / (br + 0.5)
+					if dd > 1.0:
+						continue
+					for y in int(bh * (1.0 - dd * dd * 0.6)):
+						decor[Vector3i(cx + gx, top + y, cz + gz)] = WorldGen.jitter(rng, Color(0.56, 0.55, 0.53) if y < bh - 1 else Color(0.50, 0.56, 0.30), 0.06)
+			boulders.append(Vector2(o.x + (cx + 0.5) * 0.1, o.y + (cz + 0.5) * 0.1))
+			continue
+		if bio == Biome.SWAMP and t % 40 == 1 and ty == T.LAND:
+			# martwe drzewo: goły pień z gałęziami
+			var th := 14 + rng.randi_range(0, 8)
+			for y in th:
+				decor[Vector3i(cx, top + y, cz)] = WorldGen.jitter(rng, Color(0.36, 0.30, 0.24), 0.04)
+			for kb in 3:
+				var by := th - 3 - kb * 3
+				var dx := 1 if kb % 2 == 0 else -1
+				for q in 3:
+					decor[Vector3i(cx + dx * (q + 1), top + by + q, cz)] = Color(0.34, 0.28, 0.22)
+			boulders.append(Vector2(o.x + (cx + 0.5) * 0.1, o.y + (cz + 0.5) * 0.1))
+			continue
 		if t < 120:
 			decor[Vector3i(cx, top, cz)] = WorldGen.jitter(rng, Color(0.25, 0.5, 0.18), 0.03)
 			decor[Vector3i(cx, top + 1, cz)] = [Color(0.95, 0.85, 0.2), Color(0.96, 0.96, 0.96), Color(0.65, 0.45, 0.85), Color(0.9, 0.35, 0.3)][t % 4]
@@ -299,6 +408,13 @@ func _build(k: Vector2i) -> void:
 			# las tam, gdzie szum lasu jest wysoki; poza nim zagajniki i pojedyncze drzewa na łąkach
 			var fv := n_forest.get_noise_2d(x, z)
 			var dens := 0.75 if fv > 0.22 else (0.30 if fv > 0.05 else (0.12 if fv > -0.15 else 0.05))
+			match biome(x, z):
+				Biome.SWAMP:
+					dens *= 0.35
+				Biome.HEATH:
+					dens *= 0.12
+				Biome.ROCKY:
+					dens *= 0.25
 			if rng.randf() > dens:
 				continue
 			var s := sample(x, z)
@@ -314,7 +430,7 @@ func _build(k: Vector2i) -> void:
 			var i := (tz * 10 + 5) * N + tx * 10 + 5
 			thumb.set_pixel(tx, tz, cols[i])
 	mutex.lock()
-	results[k] = {"verts": md.verts, "norms": md.norms, "cols": md.cols, "idx": md.idx, "decor": decor, "trees": trees, "thumb": thumb}
+	results[k] = {"verts": md.verts, "norms": md.norms, "cols": md.cols, "idx": md.idx, "decor": decor, "trees": trees, "thumb": thumb, "boulders": boulders}
 	mutex.unlock()
 
 
@@ -350,6 +466,9 @@ func _attach(k: Vector2i, r: Dictionary) -> void:
 		node.add_child(dm)
 	# drzewa: jeden MultiMesh na odmianę
 	var groups := {}
+	if main:
+		for bp in r.get("boulders", PackedVector2Array()):
+			main.add_solid_point(bp.x, bp.y)   # głazy blokują władcę
 	for t in r["trees"]:
 		var tp: Vector3 = t[0]
 		if main:
