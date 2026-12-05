@@ -90,8 +90,9 @@ func _new_game() -> void:
 	var sd := int(seed_edit.text) if seed_edit.text.is_valid_int() else 2026
 	main.threat = [0.6, 1.0, 1.5][threat.selected]
 	main.year_days = [8, 4, 2][aging.selected]
+	var changed: bool = sd != main.world_seed
 	main.settings_static(sd, main.threat, main.year_days)
-	if sd != main.world_seed:
+	if changed:
 		main.show_menu = false
 		main.get_tree().reload_current_scene()
 		return

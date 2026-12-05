@@ -1027,6 +1027,9 @@ func _build_world_map(root: Control) -> void:
 	col.add_child(map_label)
 
 
+var map_wait := false
+
+
 func toggle_world_map() -> void:
 	map_panel.visible = not map_panel.visible
 	if map_panel.visible:
@@ -1035,8 +1038,13 @@ func toggle_world_map() -> void:
 
 func _update_world_map() -> void:
 	var W = main.world
-	if W.map_img == null:
-		W.build_world_map()
+	if W.map_img == null or W.map_task != -1:
+		if not W.poll_world_map():
+			W.request_world_map()
+			map_label.text = "Rysuję mapę świata…"
+			map_wait = true
+			return
+	map_wait = false
 	var img: Image = W.map_img.duplicate()
 	var T = main.territory
 	var S := img.get_width()
@@ -1095,6 +1103,8 @@ func _on_map_input(ev: InputEvent) -> void:
 # ---------- odświeżanie ----------
 
 func refresh() -> void:
+	if map_wait and map_panel.visible and main.world and main.world.poll_world_map():
+		_update_world_map()
 	for g in good_labels:
 		good_labels[g].text = "%d" % main.storage.amount(g)
 	people_label.text = "Ludzie %d/%d (wolni %d, wojsko %d)" % [main.population(), main.housing(), main.free_people, main.combat.soldiers.size()]

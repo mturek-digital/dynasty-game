@@ -507,17 +507,18 @@ func workers_of(b: Node3D) -> Array:
 func _process(delta: float) -> void:
 	if speed > 0:
 		simulate(minf(delta, 0.05) * speed)
-		if hero:
-			var d := Vector2.ZERO
-			if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
-				d.y -= 1
-			if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
-				d.y += 1
-			if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
-				d.x -= 1
-			if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
-				d.x += 1
-			hero.control(minf(delta, 0.05), d, Input.is_key_pressed(KEY_SHIFT), rig.rotation.y)
+	# władca chodzi także na pauzie (czas gry stoi), ale nie przy otwartym menu
+	if hero and not (menu and menu.visible):
+		var d := Vector2.ZERO
+		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+			d.y -= 1
+		if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+			d.y += 1
+		if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+			d.x -= 1
+		if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+			d.x += 1
+		hero.control(minf(delta, 0.05), d, Input.is_key_pressed(KEY_SHIFT), rig.rotation.y)
 	_apply_daylight()
 	if world and stream_world and rig:
 		world.update(rig.position, clampf(rig.zoom * 2.2, 40.0, 100.0))
@@ -1078,6 +1079,13 @@ func place_building(kind: int, center: Vector3) -> Node3D:
 
 ## Budynek ukończony: chata drwala daje nowego drwala, tartak – tracza.
 func on_building_done(b: Node3D) -> void:
+	if loading:
+		# wczytywanie: tylko pracownik budynku, bez nagród, koni i wpisów w kronice (są w zapisie)
+		if not b.kind in [BuildingScript.Kind.TOWER, BuildingScript.Kind.HOUSE, BuildingScript.Kind.BARRACKS,
+				BuildingScript.Kind.BELL, BuildingScript.Kind.TOWN_HALL, BuildingScript.Kind.CASTLE,
+				BuildingScript.Kind.CATHEDRAL, BuildingScript.Kind.STABLE]:
+			spawn_worker_for(b)
+		return
 	notify("Ukończono: %s" % BuildingScript.NAMES[b.kind], Color(0.75, 0.95, 0.65))
 	territory.reveal(b.position, 4.0)
 	if b.kind == BuildingScript.Kind.TOWER:
@@ -1478,6 +1486,70 @@ static var pending_state = null
 
 
 ## Stan gry jako słownik (do pliku JSON).
+var loading := false   # true podczas apply_state
+
+
+## Klucz mieszkańca do zapisu: jego budynek („b3”) albo droga („r5”), „-” gdy bez przydziału.
+func _person_key(v) -> String:
+	if v in carriers:
+		return "r%d" % logistics.roads.find(v.road)
+	var b = null
+	if v in sawyers:
+		b = v.mill
+	elif v in foresters:
+		b = v.get_meta("b", null)
+	else:
+		b = v.get("home")
+	if b is Node3D and b in buildings:
+		return "b%d" % buildings.find(b)
+	return "-"
+
+
+func _people_lists() -> Dictionary:
+	return {"w": woodcutters, "f": foresters, "s": sawyers, "c": carriers, "x": workers}
+
+
+func _people_to_list() -> Array:
+	var out := []
+	var L := _people_lists()
+	for cat in L:
+		for v in L[cat]:
+			out.append([cat, _person_key(v), v.full_name, v.stats, v.happy, v.work_done])
+	return out
+
+
+## Po wczytaniu: każdemu zapisanemu mieszkańcowi przywraca imię i cechy, nadmiarowych usuwa.
+func _people_from_list(arr: Array) -> void:
+	var L := _people_lists()
+	var used := {}
+	for e in arr:
+		var lst: Array = L.get(e[0], [])
+		for v in lst:
+			if used.has(v) or _person_key(v) != str(e[1]):
+				continue
+			used[v] = true
+			v.full_name = str(e[2])
+			v.stats = (e[3] as Array).map(func(x): return int(x))
+			v.happy = float(e[4])
+			v.work_done = int(e[5]) if e.size() > 5 else 0
+			break
+	for cat in L:
+		var lst: Array = L[cat]
+		for v in lst.duplicate():
+			if used.has(v):
+				continue
+			lst.erase(v)
+			if cat == "c":
+				if v.job:
+					v.job.node.queue_free()
+				v.road.carrier = null
+				if not pending_roads.has(v.road):
+					pending_roads.append(v.road)
+			elif cat == "w" and v.target_tree and is_instance_valid(v.target_tree):
+				v.target_tree.reserved = false
+			v.queue_free()
+
+
 func serialize() -> Dictionary:
 	var goods := {}
 	for g in GOOD_NAMES:
@@ -1504,7 +1576,7 @@ func serialize() -> Dictionary:
 		camp.append(st.destroyed)
 	return {
 		"version": 1, "goods": goods, "gold": gold, "level": settlement_level, "renown": renown, "mounted": hero.mounted, "hero_d": hero.to_dict(), "sim": sim.to_dict(), "walls": walls.to_dict(), "war": war.to_dict(), "dyn": dynasty.to_dict(), "story": story.to_dict(), "caves": caves.caves.map(func(c): return c["cleared"]), "prov": world.provinces.map(func(p): return p["owner"]), "hero": [hero.position.x, hero.position.z], "buildings": blds, "roads": rds, "circles": circ, "trees": trs, "rocks": rks,
-		"free_people": free_people, "pending_roads": pending_roads.size(), "day": day, "day_time": day_time, "quest": quests.index, "ruins": ruins.map(func(r): return r[2]),
+		"people": _people_to_list(), "free_people": free_people, "pending_roads": pending_roads.size(), "day": day, "day_time": day_time, "quest": quests.index, "ruins": ruins.map(func(r): return r[2]),
 		"fog": Marshalls.raw_to_base64(territory.img.save_png_to_buffer()),
 		"combat": {"t": C.t, "next_raid": C.next_raid if C.next_raid != INF else -1.0, "camp_cleared": C.camp_cleared,
 			"camp": camp, "soldiers": C.soldiers.size(), "catapults": C.catapults.size(),
@@ -1539,6 +1611,11 @@ func load_game() -> void:
 func apply_state(d: Dictionary) -> void:
 	var quiet := ui
 	ui = null    # bez powiadomień podczas odtwarzania
+	loading = true
+	# granice najpierw: drogi i budynki sprawdzają, czy leżą w granicach
+	territory.circles.clear()
+	for c in d["circles"]:
+		territory.circles.append([Vector2(c[0], c[1]), float(c[2])])
 	# drzewa
 	for t in trees:
 		t.queue_free()
@@ -1592,6 +1669,8 @@ func apply_state(d: Dictionary) -> void:
 	for r in d["roads"]:
 		logistics.build_road(Vector3(r[0], 0, r[1]), Vector3(r[2], 0, r[3]))
 	free_people = int(d["free_people"])
+	if d.has("people"):
+		_people_from_list(d["people"])
 	day = int(d.get("day", 1))
 	day_time = float(d.get("day_time", 0.35))
 	quests.index = int(d.get("quest", 0))
@@ -1675,6 +1754,7 @@ func apply_state(d: Dictionary) -> void:
 		combat.add_child(c)
 		combat.catapults.append(c)
 	combat.set_rally(Vector3(cd["rally"][0], 0, cd["rally"][1]))
+	loading = false
 	ui = quiet
 	notify("Gra wczytana.", Color(0.75, 0.95, 0.65))
 

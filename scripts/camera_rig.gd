@@ -92,3 +92,5 @@ func _unhandled_input(event: InputEvent) -> void:
 			yaw_target += PI * 0.5
 		elif event.keycode == KEY_E:
 			yaw_target -= PI * 0.5
+		elif event.keycode == KEY_C:
+			free_look = false   # kamera wraca do władcy

@@ -649,9 +649,37 @@ func _make_camp(i: int) -> Node3D:
 # ======================= MAPA ŚWIATA =======================
 
 ## Mapa świata 256 x 256 (8 m / piksel): teren + kolory prowincji + granice.
+var map_task := -1
+var _map_next: Image = null
+
+
+## Mapę świata liczymy w tle (wątek), żeby klawisz M nie zamrażał gry.
+func request_world_map() -> void:
+	if map_task != -1:
+		return
+	map_task = WorkerThreadPool.add_task(func(): _map_next = _compute_map())
+
+
+## true, gdy mapa jest gotowa (odbiera wynik z wątku).
+func poll_world_map() -> bool:
+	if map_task != -1 and WorkerThreadPool.is_task_completed(map_task):
+		WorkerThreadPool.wait_for_task_completion(map_task)
+		map_task = -1
+		map_img = _map_next
+	return map_img != null and map_task == -1
+
+
 func build_world_map() -> Image:
+	if map_task != -1:
+		WorkerThreadPool.wait_for_task_completion(map_task)
+		map_task = -1
+	map_img = _compute_map()
+	return map_img
+
+
+func _compute_map() -> Image:
 	var S := 256
-	map_img = Image.create(S, S, false, Image.FORMAT_RGB8)
+	var map_img := Image.create(S, S, false, Image.FORMAT_RGB8)
 	var pid := PackedInt32Array()
 	pid.resize(S * S)
 	var rng := RandomNumberGenerator.new()
@@ -688,3 +716,6 @@ func build_world_map() -> Image:
 func _exit_tree() -> void:
 	streaming = false
 	wait_all()
+	if map_task != -1:
+		WorkerThreadPool.wait_for_task_completion(map_task)
+		map_task = -1

@@ -513,6 +513,15 @@ func _scene_tests() -> void:
 	check(absf(m2.territory.explored_ratio() - main.territory.explored_ratio()) < 0.02, "mgła wojny po wczytaniu taka sama")
 	check(m2.combat.camp_cleared == main.combat.camp_cleared and m2.combat.soldiers.size() == main.combat.soldiers.size(), "stan wojska i obozu po wczytaniu taki sam")
 	check(m2.free_people == main.free_people, "wolni mieszkańcy po wczytaniu (%d)" % m2.free_people)
+	var same_crew: bool = m2.woodcutters.size() == main.woodcutters.size() and m2.foresters.size() == main.foresters.size() \
+		and m2.sawyers.size() == main.sawyers.size() and m2.carriers.size() == main.carriers.size() and m2.workers.size() == main.workers.size()
+	check(same_crew, "po wczytaniu ta sama załoga, bez drugiej (drwale %d/%d, tragarze %d/%d, pracownicy %d/%d)" % [m2.woodcutters.size(), main.woodcutters.size(), m2.carriers.size(), main.carriers.size(), m2.workers.size(), main.workers.size()])
+	var names_a: Array = main.all_villagers().map(func(v): return v.full_name)
+	var names_b: Array = m2.all_villagers().map(func(v): return v.full_name)
+	names_a.sort()
+	names_b.sort()
+	check(names_a == names_b, "po wczytaniu ci sami ludzie (imiona i cechy)")
+	check(m2.population() == main.population() and m2.renown == main.renown and m2.hero.mounted == main.hero.mounted, "liczba ludzi, renoma i koń bez zmian po wczytaniu (%d os., renoma %d)" % [m2.population(), m2.renown])
 	var tl2 := 0.0
 	while tl2 < 30.0:
 		m2.simulate(0.1)
@@ -859,7 +868,11 @@ func _world_tests() -> void:
 	# mapa świata i minimapa
 	var t0 := Time.get_ticks_msec()
 	main.ui.toggle_world_map()
-	check(main.ui.map_panel.visible and W.map_img != null and W.map_img.get_width() == 256, "mapa świata 256 × 256 (%d ms)" % (Time.get_ticks_msec() - t0))
+	check(main.ui.map_wait or W.map_img != null, "mapa świata liczy się w tle (gra się nie zacina)")
+	while not W.poll_world_map():
+		OS.delay_msec(5)
+	main.ui.refresh()
+	check(main.ui.map_panel.visible and not main.ui.map_wait and W.map_img != null and W.map_img.get_width() == 256, "mapa świata 256 × 256 (%d ms)" % (Time.get_ticks_msec() - t0))
 	main.ui.toggle_world_map()
 	var st: Dictionary = main.serialize()
 	check(int(st["prov"][free_i]) == W.Owner.PLAYER, "zapis pamięta właścicieli prowincji")
