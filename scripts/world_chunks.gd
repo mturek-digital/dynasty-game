@@ -127,10 +127,11 @@ func sample(x: float, z: float) -> Vector2i:
 	if _settled(x, z):
 		return Vector2i(T.LAND, BASE)
 	# strumień z doliny płynie dalej na południe i rośnie w rzekę
-	if z > 64.0 or z < 0.0:
-		var far := (z - 64.0) if z > 64.0 else -z
+	# (na północy strumień ma źródło w dolinie – za doliną jest zwykły teren z lasem)
+	if z > 64.0:
+		var far := z - 64.0
 		var cx := WorldGen.stream_center(int(z * 10.0)) / 10.0 + n_warp.get_noise_1d(z * 0.5) * far * 0.35
-		var w := minf(0.45 + far * (0.006 if z > 64.0 else 0.002), 3.0)
+		var w := minf(0.45 + far * 0.006, 3.0)
 		var d := absf(x - cx)
 		if d <= w:
 			return Vector2i(T.RIVER, BASE - 2)
@@ -263,7 +264,7 @@ func _build(k: Vector2i) -> void:
 						md.quad(Vector3(xi * CELL, nh, zi * CELL), VB.FACE_CORNERS[fi], Vector3(dir), c.darkened(0.12), Vector3(CELL, h - nh, CELL))
 	# kępki, kamyki i kwiaty jako pojedyncze kostki
 	var decor := {}
-	for t in 260:
+	for t in 900:
 		var xi := rng.randi_range(0, N - 1)
 		var zi := rng.randi_range(0, N - 1)
 		var i := zi * N + xi
@@ -271,13 +272,18 @@ func _build(k: Vector2i) -> void:
 			continue
 		var cx := xi * CELL + rng.randi_range(0, 1)
 		var cz := zi * CELL + rng.randi_range(0, 1)
-		if t < 40:
-			decor[Vector3i(cx, BASE, cz)] = WorldGen.jitter(rng, Color(0.25, 0.5, 0.18), 0.03)
-			decor[Vector3i(cx, BASE + 1, cz)] = [Color(0.95, 0.85, 0.2), Color(0.96, 0.96, 0.96), Color(0.65, 0.45, 0.85), Color(0.9, 0.35, 0.3)][t % 4]
-		elif t < 70:
-			decor[Vector3i(cx, BASE, cz)] = WorldGen.jitter(rng, Color(0.55, 0.55, 0.53), 0.06)
+		var top := hts[(zi + 1) * M + xi + 1]
+		if t < 120:
+			decor[Vector3i(cx, top, cz)] = WorldGen.jitter(rng, Color(0.25, 0.5, 0.18), 0.03)
+			decor[Vector3i(cx, top + 1, cz)] = [Color(0.95, 0.85, 0.2), Color(0.96, 0.96, 0.96), Color(0.65, 0.45, 0.85), Color(0.9, 0.35, 0.3)][t % 4]
+		elif t < 190:
+			decor[Vector3i(cx, top, cz)] = WorldGen.jitter(rng, Color(0.55, 0.55, 0.53), 0.06)
 		else:
-			decor[Vector3i(cx, BASE, cz)] = WorldGen.jitter(rng, Color(0.28, 0.40, 0.09), 0.04)
+			# kępki trawy, część wyższa (2 kostki)
+			var gc := WorldGen.jitter(rng, Color(0.28, 0.40, 0.09), 0.04)
+			decor[Vector3i(cx, top, cz)] = gc
+			if t % 3 == 0:
+				decor[Vector3i(cx, top + 1, cz)] = gc.lightened(0.08)
 	# drzewa: lasy z szumu, świerki bliżej gór
 	var trees: Array = []
 	var step := 2.6
@@ -288,10 +294,11 @@ func _build(k: Vector2i) -> void:
 			var x := o.x + gx + rng.randf_range(0.2, step - 0.2)
 			var z := o.y + gz + rng.randf_range(0.2, step - 0.2)
 			gx += step
-			if in_home(x, z) or Vector2(x, z).distance_to(HOME_C) < 40.0:
+			if in_home(x, z):
 				continue
+			# las tam, gdzie szum lasu jest wysoki; poza nim zagajniki i pojedyncze drzewa na łąkach
 			var fv := n_forest.get_noise_2d(x, z)
-			var dens := 0.75 if fv > 0.22 else (0.04 if fv > -0.1 else 0.0)
+			var dens := 0.75 if fv > 0.22 else (0.30 if fv > 0.05 else (0.12 if fv > -0.15 else 0.05))
 			if rng.randf() > dens:
 				continue
 			var s := sample(x, z)
