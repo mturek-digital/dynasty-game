@@ -183,6 +183,7 @@ func _ready() -> void:
 	territory.setup(MAP_SIZE, WORLD, 1.0)
 	_setup_environment()
 	add_child(WorldGen.build_terrain(rng))
+	_valley_solids()
 	add_child(WorldGen.build_house(rng))
 	_spawn_trees()
 
@@ -1974,10 +1975,12 @@ func _setup_lord() -> void:
 			t.queue_free()
 	_build_campfire(VAGRANT_CAMP, false)
 	var tent := MeshInstance3D.new()
-	tent.mesh = VB.build_mesh(BuildingsGen.tent_voxels(rng))
+	var tvox: Dictionary = BuildingsGen.tent_voxels(rng)
+	tent.mesh = VB.build_mesh(tvox)
 	tent.position = VAGRANT_CAMP + Vector3(-1.6, 0, -1.2)
 	tent.rotation.y = 0.5
 	add_child(tent)
+	add_voxel_obstacles(tvox, tent.transform)
 	for i in 2:
 		_spawn_vagrant()
 
@@ -1986,7 +1989,8 @@ func _build_campfire(at: Vector3, with_logs: bool) -> void:
 	var fire := Node3D.new()
 	fire.position = at
 	var mi := MeshInstance3D.new()
-	mi.mesh = VB.build_mesh(BuildingsGen.campfire_voxels(rng, with_logs))
+	var fvox: Dictionary = BuildingsGen.campfire_voxels(rng, with_logs)
+	mi.mesh = VB.build_mesh(fvox)
 	fire.add_child(mi)
 	var flames := MeshInstance3D.new()
 	flames.mesh = VB.build_mesh(BuildingsGen.campfire_flames(), VB.glow_material())
@@ -2001,6 +2005,7 @@ func _build_campfire(at: Vector3, with_logs: bool) -> void:
 	light.position.y = 0.6
 	fire.add_child(light)
 	add_child(fire)
+	add_voxel_obstacles(fvox, fire.transform, 1)
 
 
 func _spawn_vagrant() -> void:
@@ -2087,19 +2092,79 @@ func in_command_range(p: Vector3) -> bool:
 
 
 ## Czy władca może tu stanąć (granice mapy, budynki, magazyn, chata, jezioro).
+# ---------- kolizje władcy z przedmiotami ----------
+const SOLID_CELL := 0.2          # siatka kolizji 20 cm
+const HERO_R := 0.25             # promień władcy
+var solid_cells := {}            # Vector2i -> true (zajęte pola: płoty, namioty, domy wiosek, drzewa świata…)
+
+
+func _solid_key(x: float, z: float) -> Vector2i:
+	return Vector2i(floori(x / SOLID_CELL), floori(z / SOLID_CELL))
+
+
+func add_solid_point(x: float, z: float) -> void:
+	solid_cells[_solid_key(x, z)] = true
+
+
+## Przeszkoda z listy kostek (namiot, ognisko z ławkami, palisada, szałas): kolumny wyższe niż 20 cm.
+func add_voxel_obstacles(vox: Dictionary, xf: Transform3D, min_y := 2, max_y := 18) -> void:
+	for k in vox:
+		if k.y < min_y or k.y > max_y:
+			continue
+		var wp := xf * (Vector3(k.x + 0.5, 0, k.z + 0.5) * VB.CUBE)
+		add_solid_point(wp.x, wp.z)
+
+
+## Przeszkoda prostokątna (budynek wioski), obrócona razem z budynkiem.
+func add_rect_obstacle(xf: Transform3D, size: Vector2) -> void:
+	var hx := size.x * 0.5 - 0.15
+	var hz := size.y * 0.5 - 0.15
+	var x := -hx
+	while x <= hx:
+		var z := -hz
+		while z <= hz:
+			var wp := xf * Vector3(x, 0, z)
+			add_solid_point(wp.x, wp.z)
+			z += SOLID_CELL * 0.7
+		x += SOLID_CELL * 0.7
+
+
+func _valley_solids() -> void:
+	for c in WorldGen.solid_decor:
+		add_solid_point(c.x, c.y)
+
+
+func _hits_solid(v: Vector2) -> bool:
+	var a := _solid_key(v.x - HERO_R, v.y - HERO_R)
+	var b := _solid_key(v.x + HERO_R, v.y + HERO_R)
+	for x in range(a.x, b.x + 1):
+		for z in range(a.y, b.y + 1):
+			if solid_cells.has(Vector2i(x, z)):
+				return true
+	return false
+
+
 func hero_walkable(p: Vector3) -> bool:
 	var v := Vector2(p.x, p.z)
 	if in_cave:
 		return caves.walkable(p)
 	if walls and hero and walls.blocking(hero.position, p, true) != null:
 		return false
+	if _hits_solid(v):
+		return false
 	if not Rect2(0, 0, MAP_SIZE, MAP_SIZE).has_point(v):
 		return world != null and world.walkable(p)
 	for blk in BLOCKED:
-		if blk.grow(-0.2).has_point(v):
+		if blk.grow(-0.2 + HERO_R).has_point(v):
 			return false
 	for b in buildings:
-		if b.footprint().grow(-0.15).has_point(v):
+		if b.footprint().grow(-0.15 + HERO_R).has_point(v):
+			return false
+	for t in trees:
+		if t.state == TreeScript.State.STANDING and Vector2(t.position.x, t.position.z).distance_to(v) < 0.3 + HERO_R:
+			return false
+	for r in rocks:
+		if Vector2(r.position.x, r.position.z).distance_to(v) < r.radius * 0.8 + HERO_R:
 			return false
 	if WorldGen.lake_at(int(p.x * 10.0), int(p.z * 10.0)) == 1:
 		return false

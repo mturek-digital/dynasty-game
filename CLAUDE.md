@@ -148,4 +148,5 @@ Zrzut sceny: `godot --path . -s res://tests/screenshot.gd -- <sekundy> <zoom> pl
 - Okno: `stretch canvas_items/expand`, start zmaksymalizowany. Mapa M liczona w wątku (`request_world_map` / `poll_world_map`).
 - Wydajność BEZ zmiany wyglądu: grunt doliny w 64 kawałkach 8×8 m bez rzucania cienia, `voxel.gdshader` z `cull_back` i chmurami tylko tam, gdzie mgła.
 - Ustawienia grafiki (F1 → „Grafika”, `user://ustawienia.cfg`): Wysoka = pełny wygląd (domyślna), Średnia (bez SSIL, cień 4096, 2 strefy), Niska (bez SSAO/SSIL, cień 2048, bez MSAA, drobiazgi bez cienia). F3 = licznik FPS.
-- Testy: 299 (zapis tej samej załogi, grafika, wczytywanie świata w tle).
+- Testy: 303 (zapis tej samej załogi, grafika, wczytywanie świata w tle, kolizje władcy).
+- Kolizje władcy: siatka 20 cm `solid_cells` w main.gd (dekoracje doliny > 20 cm z `WorldGen.solid_decor` bez sitowia i mostu, ogniska, namiot, domy wiosek, palisady i szałasy obozów, pnie drzew świata) + na żywo drzewa i skały doliny; promień władcy `HERO_R` 0,25 m.

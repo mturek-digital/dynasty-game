@@ -344,6 +344,9 @@ func _attach(k: Vector2i, r: Dictionary) -> void:
 	# drzewa: jeden MultiMesh na odmianę
 	var groups := {}
 	for t in r["trees"]:
+		var tp: Vector3 = t[0]
+		if main:
+			main.add_solid_point(o.x + tp.x, o.y + tp.z)   # pień drzewa = przeszkoda dla władcy
 		var kind: int = t[1]
 		var lst: Array = oak_meshes if kind == 0 else pine_meshes
 		var vi := int(absf(t[2]) * 100.0) % lst.size()
@@ -580,6 +583,7 @@ func _make_village(i: int) -> Node3D:
 		var b := Node3D.new()
 		b.position = pos
 		b.rotation.y = atan2(-pos.x, -pos.z) + PI if pos != Vector3.ZERO else 0.0
+		main.add_rect_obstacle(root.transform * b.transform, bm["info"]["size"])
 		var mi := MeshInstance3D.new()
 		mi.mesh = body
 		b.add_child(mi)
@@ -617,17 +621,23 @@ func _make_camp(i: int) -> Node3D:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value + i * 77
 	var pal := MeshInstance3D.new()
-	pal.mesh = VB.build_mesh(BuildingsGen.palisade(rng, 60.0))
+	var pvox: Dictionary = BuildingsGen.palisade(rng, 60.0)
+	pal.mesh = VB.build_mesh(pvox)
 	root.add_child(pal)
+	main.add_voxel_obstacles(pvox, root.transform)
 	for j in 2:
 		var hut := MeshInstance3D.new()
-		hut.mesh = VB.build_mesh(BuildingsGen.bandit_hut(rng))
+		var hvox: Dictionary = BuildingsGen.bandit_hut(rng)
+		hut.mesh = VB.build_mesh(hvox)
 		hut.position = Vector3(-2.5 + j * 5.0, 0, -2.0)
 		root.add_child(hut)
+		main.add_voxel_obstacles(hvox, root.transform * hut.transform)
 	var fire := MeshInstance3D.new()
-	fire.mesh = VB.build_mesh(BuildingsGen.campfire_voxels(rng, false))
+	var fvox: Dictionary = BuildingsGen.campfire_voxels(rng, false)
+	fire.mesh = VB.build_mesh(fvox)
 	fire.position = Vector3(0, 0, 2.0)
 	root.add_child(fire)
+	main.add_voxel_obstacles(fvox, root.transform * fire.transform, 1)
 	var fl := MeshInstance3D.new()
 	fl.mesh = VB.build_mesh(BuildingsGen.campfire_flames(), VB.glow_material())
 	fl.position = fire.position

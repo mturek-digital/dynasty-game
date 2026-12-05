@@ -678,6 +678,16 @@ func _lord_tests() -> void:
 	check(H.position.distance_to(p0) > 2.0, "WASD przesuwa władcę (%.1f m w 1 s)" % H.position.distance_to(p0))
 	check(not main.hero_walkable(main.STORAGE_POS), "władca nie wchodzi w magazyn")
 	check(not main.hero_walkable(Vector3(54.5, 0, 54.5)), "władca nie wchodzi do jeziora")
+	var st_tree = null
+	for t in main.trees:
+		if t.state == TreeScript.State.STANDING:
+			st_tree = t
+			break
+	check(st_tree != null and not main.hero_walkable(st_tree.position + Vector3(0.2, 0, 0)), "władca nie przechodzi przez pień drzewa")
+	check(main.rocks.is_empty() or not main.hero_walkable(main.rocks[0].position), "władca nie przechodzi przez skałę")
+	var sdec: PackedVector2Array = main.WorldGen.solid_decor
+	check(sdec.size() > 100 and not main.hero_walkable(Vector3(sdec[50].x, 0, sdec[50].y)), "władca omija płoty, skrzynie i latarnie (%d zajętych kolumn)" % sdec.size())
+	check(not main.hero_walkable(main.VAGRANT_CAMP), "władca nie wchodzi w ognisko wędrowców")
 	H.position = Vector3(16.0, 0, 25.0)
 	check(main.in_command_range(Vector3(20.0, 0, 27.0)), "budowa w zasięgu władcy (4,5 m)")
 	check(not main.in_command_range(Vector3(50.0, 0, 30.0)), "brak budowy daleko od władcy i wież")
