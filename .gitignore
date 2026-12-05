@@ -1,0 +1,10 @@
+# Godot
+.godot/
+.import/
+*.tmp
+build/
+export_credentials.cfg
+# instalator Godota (lokalnie)
+_instalator/
+# macOS
+.DS_Store

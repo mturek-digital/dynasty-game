@@ -1,0 +1,690 @@
+extends Node3D
+## Wielki świat (etap E3): mapa 2048 x 2048 m dzielona na kawałki 32 x 32 m, budowane w tle wokół kamery.
+## Ręcznie zrobiona dolina startowa (0..64 m) zostaje osobnym terenem (world_gen.gd); kawałki ją omijają.
+## Wszystko liczone z ziarna (seed): góry, rzeki, jeziora, lasy, prowincje, wioski i obozy bandytów.
+
+const VB = preload("res://scripts/voxel_builder.gd")
+const WorldGen = preload("res://scripts/world_gen.gd")
+const BuildingsGen = preload("res://scripts/buildings_gen.gd")
+
+const CHUNK := 32.0                  # bok kawałka w metrach
+const CELL := 2                      # komórka terenu = 2 x 2 kostki (0,2 m)
+const N := 160                       # komórek na bok kawałka
+const WORLD := Rect2(-992, -992, 2048, 2048)
+const HOME := Rect2(0, 0, 64, 64)
+const HOME_C := Vector2(32, 32)
+const BASE := WorldGen.BASE
+const PROV_GRID := 5                 # 5 x 5 = 25 prowincji, ok. 410 m na bok
+
+enum T { LAND, LAKE, BEACH, MOUNTAIN, RIVER }
+enum Owner { FREE, PLAYER, VILLAGE, BANDITS }
+
+const PROV_NAMES := ["Kostkowo", "Bagienna Dolina", "Kruczy Gród", "Wilcze Wzgórza", "Złoty Bród", "Sosnowa Kraina",
+	"Jelenie Pole", "Mglista Grań", "Miodowe Łąki", "Kamienna Brama", "Lisi Jar", "Srebrny Potok", "Dębowy Kąt",
+	"Sokola Turnia", "Wrzosowisko", "Rybne Stawy", "Borowa Puszcza", "Zielony Kopiec", "Szara Przełęcz", "Słoneczny Dół",
+	"Orla Skała", "Cicha Zatoka", "Ruda Dolina", "Trzy Dęby", "Bursztynowe Wzgórza"]
+const VILLAGE_COLORS := [Color(0.75, 0.15, 0.15), Color(0.20, 0.55, 0.25), Color(0.50, 0.25, 0.65), Color(0.90, 0.50, 0.10),
+	Color(0.15, 0.55, 0.65), Color(0.85, 0.80, 0.20)]
+const VILLAGE_KINDS := ["kupiecka", "wojownicza", "pobożna", "rybacka", "górnicza", "rolnicza"]
+
+var main: Node
+var seed_value := 2026
+var n_mount := FastNoiseLite.new()
+var n_detail := FastNoiseLite.new()
+var n_forest := FastNoiseLite.new()
+var n_lake := FastNoiseLite.new()
+var n_river := FastNoiseLite.new()
+var n_warp := FastNoiseLite.new()
+var n_hill := FastNoiseLite.new()
+var n_band: FastNoiseLite
+var cave_sites: Array = []           # wejścia do jaskiń (Vector3) – za każdym wzgórze
+var chunks := {}                     # Vector2i -> Node3D
+var tasks := {}                      # Vector2i -> id zadania w WorkerThreadPool
+var results := {}                    # Vector2i -> wynik z wątku
+var mutex := Mutex.new()
+var thumbs := {}                     # Vector2i -> Image 16 x 16 (minimapa)
+var provinces: Array = []            # słowniki: name, seed, anchor, owner, color, kind, village
+var oak_meshes: Array = []
+var pine_meshes: Array = []
+var village_nodes := {}              # indeks prowincji -> Node3D
+var map_img: Image                   # mapa świata 256 x 256 (8 m / piksel)
+var streaming := true
+
+
+func setup(m: Node, s: int) -> void:
+	main = m
+	seed_value = s
+	for nz in [n_mount, n_detail, n_forest, n_lake, n_river, n_warp]:
+		(nz as FastNoiseLite).seed = s
+	n_mount.seed = s + 1
+	n_mount.frequency = 0.0042
+	n_mount.fractal_octaves = 4
+	n_detail.seed = s + 2
+	n_detail.frequency = 0.05
+	n_forest.seed = s + 3
+	n_forest.frequency = 0.011
+	n_lake.seed = s + 4
+	n_lake.frequency = 0.0065
+	n_river.seed = s + 5
+	n_river.frequency = 0.0026
+	n_river.fractal_octaves = 2
+	n_warp.seed = s + 6
+	n_warp.frequency = 0.01
+	n_hill.seed = s + 7
+	n_hill.frequency = 0.011
+	n_hill.fractal_octaves = 3
+	WorldGen.world_seed = s
+	n_band = WorldGen.band_noise()
+	_make_provinces()
+
+
+# ======================= TEREN =======================
+
+## Wysokość terenu ponad równiną (kostki): pogórze za doliną, góry z szumu, pagórki, wzgórza nad jaskiniami.
+## Wszystko tarasami co 4 kostki – wygląda jak stopnie, a nie ściana.
+func elev(x: float, z: float) -> float:
+	var e := 0.0
+	var dh := Vector2(x, z).distance_to(HOME_C)
+	# góry z szumu (daleko od doliny); na północ od doliny ich nie ma
+	var n := n_mount.get_noise_2d(x, z)
+	var mv := clampf((n - 0.28) / 0.6, 0.0, 1.0) * smoothstep(110.0, 190.0, dh)
+	if z < 32.0:
+		mv *= smoothstep(300.0, 420.0, dh)
+	if mv > 0.0:
+		var n2 := n_detail.get_noise_2d(x * 0.35, z * 0.35) * 0.5 + 0.5
+		e = maxf(e, pow(mv, 1.3) * 100.0 * (0.25 + 0.65 * n2) + 6.0)
+	# pagórki na równinach
+	var hv := clampf((n_hill.get_noise_2d(x, z) - 0.30) / 0.45, 0.0, 1.0) * smoothstep(60.0, 110.0, dh)
+	if hv > 0.0:
+		e = maxf(e, pow(hv, 1.2) * 30.0 + 3.0)
+	# wzgórze nad każdym wejściem do jaskini (otwór od południa, przed nim płasko)
+	for c in cave_sites:
+		var cv: Vector3 = c
+		if absf(cv.x - x) < 16.0 and absf(cv.z - z) < 16.0 and z < cv.z - 0.6 - (x - cv.x) * (x - cv.x) * 0.06:
+			var d := Vector2(x - cv.x, (z - (cv.z - 7.0)) * 1.15).length()
+			if d < 11.0:
+				e = maxf(e, (1.0 - pow(d / 11.0, 2.0)) * 48.0 + 3.0)
+	# osady i obozy stoją na równinie
+	if e > 0.0:
+		for p in provinces:
+			if p.get("settled", false):
+				var a: Vector2 = p["anchor"]
+				if absf(a.x - x) < 40.0 and absf(a.y - z) < 40.0:
+					e *= smoothstep(22.0, 36.0, a.distance_to(Vector2(x, z)))
+	return floorf(e / 4.0) * 4.0
+
+
+## Wartość gór 0..1 (dla drzew i kotwic osad).
+func mountain(x: float, z: float) -> float:
+	return clampf(elev(x, z) / 100.0, 0.0, 1.0)
+
+
+## Rodzaj terenu i wysokość (w kostkach) w punkcie poza doliną startową.
+func sample(x: float, z: float) -> Vector2i:
+	var e := elev(x, z)
+	if e >= 4.0:
+		return Vector2i(T.MOUNTAIN, BASE + int(e))
+	if _settled(x, z):
+		return Vector2i(T.LAND, BASE)
+	# strumień z doliny płynie dalej na południe i rośnie w rzekę
+	if z > 64.0 or z < 0.0:
+		var far := (z - 64.0) if z > 64.0 else -z
+		var cx := WorldGen.stream_center(int(z * 10.0)) / 10.0 + n_warp.get_noise_1d(z * 0.5) * far * 0.35
+		var w := minf(0.45 + far * (0.006 if z > 64.0 else 0.002), 3.0)
+		var d := absf(x - cx)
+		if d <= w:
+			return Vector2i(T.RIVER, BASE - 2)
+		if d <= w + 0.3:
+			return Vector2i(T.BEACH, BASE)
+	var dh := Vector2(x, z).distance_to(HOME_C)
+	if dh > 90.0:
+		var rv := absf(n_river.get_noise_2d(x, z))
+		if rv < 0.011:
+			return Vector2i(T.RIVER, BASE - 2)
+		if rv < 0.014:
+			return Vector2i(T.BEACH, BASE)
+		var lk := n_lake.get_noise_2d(x, z)
+		if lk > 0.5:
+			return Vector2i(T.LAKE, BASE - 3 if lk > 0.6 else BASE - 2)
+		if lk > 0.46:
+			return Vector2i(T.BEACH, BASE)
+	return Vector2i(T.LAND, BASE)
+
+
+## Okolica wioski albo obozu (bez rzek i jezior).
+func _settled(x: float, z: float) -> bool:
+	for p in provinces:
+		if p.get("settled", false):
+			var a: Vector2 = p["anchor"]
+			if absf(a.x - x) < 26.0 and absf(a.y - z) < 26.0:
+				return true
+	return false
+
+
+func in_home(x: float, z: float) -> bool:
+	return HOME.has_point(Vector2(x, z))
+
+
+## Czy można tu chodzić (poza doliną): bez gór i jezior; rzeki brodem (wolniej).
+func walkable(p: Vector3) -> bool:
+	if not WORLD.grow(-1.0).has_point(Vector2(p.x, p.z)):
+		return false
+	var s := sample(p.x, p.z)
+	return s.x == T.LAND or s.x == T.BEACH or s.x == T.RIVER
+
+
+func is_river(p: Vector3) -> bool:
+	return sample(p.x, p.z).x == T.RIVER
+
+
+func color_for(s: Vector2i, x: float, z: float, rng: RandomNumberGenerator) -> Color:
+	match s.x:
+		T.MOUNTAIN:
+			var e := s.y - BASE
+			if e > 62:
+				return WorldGen.jitter(rng, Color(0.93, 0.95, 0.97), 0.03)
+			if e > 28:
+				return WorldGen.jitter(rng, Color(0.48, 0.47, 0.46), 0.06)
+			if e > 14:
+				return WorldGen.jitter(rng, Color(0.42, 0.50, 0.18), 0.04)
+			var n0 := n_detail.get_noise_2d(x * 0.4, z * 0.4)
+			return WorldGen.jitter(rng, Color(0.44, 0.55, 0.12), 0.03).lerp(Color(0.52, 0.62, 0.17), smoothstep(-0.1, 0.35, n0) * 0.85)
+		T.LAKE:
+			return WorldGen.jitter(rng, Color(0.24, 0.42, 0.68) if s.y < BASE - 2 else Color(0.38, 0.58, 0.80), 0.02)
+		T.RIVER:
+			var wave := 0.5 + 0.5 * sin(x * 9.0 + z * 4.0)
+			return WorldGen.jitter(rng, Color(0.33, 0.52, 0.76).lerp(Color(0.52, 0.70, 0.88), wave * 0.5), 0.02)
+		T.BEACH:
+			return WorldGen.jitter(rng, Color(0.84, 0.77, 0.56), 0.04)
+	var n := n_detail.get_noise_2d(x * 0.4, z * 0.4)
+	var c := WorldGen.jitter(rng, Color(0.44, 0.55, 0.12), 0.03).lerp(Color(0.52, 0.62, 0.17), smoothstep(-0.1, 0.35, n) * 0.85)
+	if n_forest.get_noise_2d(x, z) > 0.22:
+		c = c.darkened(0.12)
+	return c
+
+
+# ======================= KAWAŁKI =======================
+
+static func key_of(p: Vector3) -> Vector2i:
+	return Vector2i(int(floor(p.x / CHUNK)), int(floor(p.z / CHUNK)))
+
+
+func _chunk_origin(k: Vector2i) -> Vector2:
+	return Vector2(k.x * CHUNK, k.y * CHUNK)
+
+
+## Liczy tablice siatki kawałka (działa w wątku pobocznym).
+func _build(k: Vector2i) -> void:
+	var o := _chunk_origin(k)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(k) ^ seed_value
+	var M := N + 2
+	var hts := PackedInt32Array()
+	hts.resize(M * M)
+	var types := PackedByteArray()
+	types.resize(M * M)
+	var cols := PackedColorArray()
+	cols.resize(N * N)
+	var skip := PackedByteArray()
+	skip.resize(N * N)
+	for zi in M:
+		for xi in M:
+			var x := o.x + (xi - 1 + 0.5) * CELL * 0.1
+			var z := o.y + (zi - 1 + 0.5) * CELL * 0.1
+			var s := Vector2i(T.LAND, BASE)
+			if not in_home(x, z):
+				s = sample(x, z)
+			hts[zi * M + xi] = s.y
+			types[zi * M + xi] = s.x
+			if xi >= 1 and zi >= 1 and xi <= N and zi <= N:
+				var i := (zi - 1) * N + (xi - 1)
+				skip[i] = 1 if in_home(x, z) else 0
+				cols[i] = color_for(s, x, z, rng)
+	var md := VB.MeshData.new()
+	var side := [0, 1, 4, 5]
+	for zi in N:
+		for xi in N:
+			var i := zi * N + xi
+			if skip[i] == 1:
+				continue
+			var h := hts[(zi + 1) * M + xi + 1]
+			var c := cols[i]
+			var org := Vector3(xi * CELL, h - 1, zi * CELL)
+			md.quad(org, VB.FACE_CORNERS[2], Vector3.UP, c, Vector3(CELL, 1, CELL))
+			for f in side:
+				var fi: int = f
+				var dir: Vector3i = VB.FACE_DIRS[fi]
+				var nh := hts[(zi + 1 + dir.z) * M + xi + 1 + dir.x]
+				if nh < h:
+					if h - nh > 1:
+						md.quad(Vector3(xi * CELL, nh, zi * CELL), VB.FACE_CORNERS[fi], Vector3(dir), VB.slope_color(c), Vector3(CELL, h - 1 - nh, CELL))
+						md.quad(Vector3(xi * CELL, h - 1, zi * CELL), VB.FACE_CORNERS[fi], Vector3(dir), c.darkened(0.12), Vector3(CELL, 1, CELL))
+					else:
+						md.quad(Vector3(xi * CELL, nh, zi * CELL), VB.FACE_CORNERS[fi], Vector3(dir), c.darkened(0.12), Vector3(CELL, h - nh, CELL))
+	# kępki, kamyki i kwiaty jako pojedyncze kostki
+	var decor := {}
+	for t in 260:
+		var xi := rng.randi_range(0, N - 1)
+		var zi := rng.randi_range(0, N - 1)
+		var i := zi * N + xi
+		if skip[i] == 1 or types[(zi + 1) * M + xi + 1] != T.LAND:
+			continue
+		var cx := xi * CELL + rng.randi_range(0, 1)
+		var cz := zi * CELL + rng.randi_range(0, 1)
+		if t < 40:
+			decor[Vector3i(cx, BASE, cz)] = WorldGen.jitter(rng, Color(0.25, 0.5, 0.18), 0.03)
+			decor[Vector3i(cx, BASE + 1, cz)] = [Color(0.95, 0.85, 0.2), Color(0.96, 0.96, 0.96), Color(0.65, 0.45, 0.85), Color(0.9, 0.35, 0.3)][t % 4]
+		elif t < 70:
+			decor[Vector3i(cx, BASE, cz)] = WorldGen.jitter(rng, Color(0.55, 0.55, 0.53), 0.06)
+		else:
+			decor[Vector3i(cx, BASE, cz)] = WorldGen.jitter(rng, Color(0.28, 0.40, 0.09), 0.04)
+	# drzewa: lasy z szumu, świerki bliżej gór
+	var trees: Array = []
+	var step := 2.6
+	var gz := 0.0
+	while gz < CHUNK:
+		var gx := 0.0
+		while gx < CHUNK:
+			var x := o.x + gx + rng.randf_range(0.2, step - 0.2)
+			var z := o.y + gz + rng.randf_range(0.2, step - 0.2)
+			gx += step
+			if in_home(x, z) or Vector2(x, z).distance_to(HOME_C) < 40.0:
+				continue
+			var fv := n_forest.get_noise_2d(x, z)
+			var dens := 0.75 if fv > 0.22 else (0.04 if fv > -0.1 else 0.0)
+			if rng.randf() > dens:
+				continue
+			var s := sample(x, z)
+			if s.x != T.LAND or _near_settlement(x, z, 24.0):
+				continue
+			var near_m := mountain(x + 6.0, z) > 0.01 or mountain(x, z - 6.0) > 0.01
+			trees.append([Vector3(x - o.x, 0, z - o.y), 1 if near_m or fv > 0.45 else 0, rng.randf() * TAU, rng.randf_range(0.85, 1.15)])
+		gz += step
+	# miniaturka 16 x 16 do minimapy (2 m / piksel)
+	var thumb := Image.create(16, 16, false, Image.FORMAT_RGB8)
+	for tz in 16:
+		for tx in 16:
+			var i := (tz * 10 + 5) * N + tx * 10 + 5
+			thumb.set_pixel(tx, tz, cols[i])
+	mutex.lock()
+	results[k] = {"verts": md.verts, "norms": md.norms, "cols": md.cols, "idx": md.idx, "decor": decor, "trees": trees, "thumb": thumb}
+	mutex.unlock()
+
+
+func _near_settlement(x: float, z: float, r: float) -> bool:
+	for p in provinces:
+		if p.get("settled", false) and (p["anchor"] as Vector2).distance_to(Vector2(x, z)) < r:
+			return true
+	return false
+
+
+## Z wyniku wątku robi węzły sceny (wątek główny).
+func _attach(k: Vector2i, r: Dictionary) -> void:
+	var node := Node3D.new()
+	var o := _chunk_origin(k)
+	node.position = Vector3(o.x, -BASE * VB.CUBE, o.y)
+	var mi := MeshInstance3D.new()
+	var m := ArrayMesh.new()
+	if not r["verts"].is_empty():
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = r["verts"]
+		arrays[Mesh.ARRAY_NORMAL] = r["norms"]
+		arrays[Mesh.ARRAY_COLOR] = r["cols"]
+		arrays[Mesh.ARRAY_INDEX] = r["idx"]
+		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		m.surface_set_material(0, VB.material())
+	mi.mesh = m
+	node.add_child(mi)
+	if not r["decor"].is_empty():
+		var dm := MeshInstance3D.new()
+		dm.mesh = VB.build_mesh(r["decor"])
+		dm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.add_child(dm)
+	# drzewa: jeden MultiMesh na odmianę
+	var groups := {}
+	for t in r["trees"]:
+		var kind: int = t[1]
+		var lst: Array = oak_meshes if kind == 0 else pine_meshes
+		var vi := int(absf(t[2]) * 100.0) % lst.size()
+		var gk := Vector2i(kind, vi)
+		if not groups.has(gk):
+			groups[gk] = []
+		groups[gk].append(t)
+	for gk in groups:
+		var lst2: Array = oak_meshes if gk.x == 0 else pine_meshes
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = lst2[gk.y]
+		mm.instance_count = groups[gk].size()
+		for i in groups[gk].size():
+			var t: Array = groups[gk][i]
+			var sc: float = t[3]
+			var tr := Transform3D(Basis(Vector3.UP, t[2]).scaled(Vector3(sc, sc, sc)), t[0] + Vector3(0, BASE * VB.CUBE, 0))
+			mm.set_instance_transform(i, tr)
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		node.add_child(mmi)
+	add_child(node)
+	chunks[k] = node
+	thumbs[k] = r["thumb"]
+	_spawn_settlements(k)
+
+
+func _wanted(center: Vector3, radius: float) -> Array:
+	var out := []
+	var kc := key_of(center)
+	var rc := int(ceil(radius / CHUNK)) + 1
+	for dz in range(-rc, rc + 1):
+		for dx in range(-rc, rc + 1):
+			var k := kc + Vector2i(dx, dz)
+			var o := _chunk_origin(k)
+			if not WORLD.intersects(Rect2(o, Vector2(CHUNK, CHUNK))):
+				continue
+			if HOME.encloses(Rect2(o, Vector2(CHUNK, CHUNK))):
+				continue
+			var cc := o + Vector2(CHUNK, CHUNK) * 0.5
+			var d := cc.distance_to(Vector2(center.x, center.z))
+			if d <= radius + CHUNK * 0.71:
+				out.append([d, k])
+	out.sort_custom(func(a, b): return a[0] < b[0])
+	return out.map(func(a): return a[1])
+
+
+## Buduje od razu (bez wątków) kawałki w promieniu – start gry, zrzuty ekranu.
+func generate_sync(center: Vector3, radius: float) -> void:
+	for k in _wanted(center, radius):
+		if chunks.has(k):
+			continue
+		_build(k)
+		_attach(k, results[k])
+		results.erase(k)
+
+
+## Co klatkę: zleca budowę brakujących kawałków w tle, dołącza gotowe, usuwa dalekie.
+func update(center: Vector3, radius: float) -> void:
+	if not streaming:
+		return
+	mutex.lock()
+	var ready := results.keys()
+	mutex.unlock()
+	var attached := 0
+	for k in ready:
+		if attached >= 2:
+			break
+		mutex.lock()
+		var r: Dictionary = results[k]
+		results.erase(k)
+		mutex.unlock()
+		if tasks.has(k):
+			WorkerThreadPool.wait_for_task_completion(tasks[k])
+			tasks.erase(k)
+		if not chunks.has(k):
+			_attach(k, r)
+			attached += 1
+	for k in _wanted(center, radius):
+		if tasks.size() >= 3:
+			break
+		if chunks.has(k) or tasks.has(k):
+			continue
+		tasks[k] = WorkerThreadPool.add_task(_build.bind(k))
+	# usuwanie dalekich
+	for k in chunks.keys():
+		var cc := _chunk_origin(k) + Vector2(CHUNK, CHUNK) * 0.5
+		if cc.distance_to(Vector2(center.x, center.z)) > radius + CHUNK * 1.5:
+			chunks[k].queue_free()
+			chunks.erase(k)
+			for pi in village_nodes.keys():
+				var vn: Node3D = village_nodes[pi]
+				if key_of(vn.position) == k:
+					vn.queue_free()
+					village_nodes.erase(pi)
+
+
+func wait_all() -> void:
+	for k in tasks.keys():
+		WorkerThreadPool.wait_for_task_completion(tasks[k])
+	tasks.clear()
+
+
+# ======================= PROWINCJE =======================
+
+func _make_provinces() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value * 31 + 7
+	var span := WORLD.size.x / PROV_GRID
+	var home_i := -1
+	var best := INF
+	for gz in PROV_GRID:
+		for gx in PROV_GRID:
+			var c := WORLD.position + Vector2((gx + 0.5) * span, (gz + 0.5) * span)
+			c += Vector2(rng.randf_range(-40, 40), rng.randf_range(-40, 40))
+			provinces.append({"seed": c, "anchor": c, "owner": Owner.FREE, "name": "", "color": Color(0.6, 0.6, 0.6), "kind": "", "village": "", "relation": 0})
+			var d := c.distance_to(HOME_C)
+			if d < best:
+				best = d
+				home_i = provinces.size() - 1
+	provinces[home_i]["seed"] = HOME_C
+	provinces[home_i]["anchor"] = HOME_C
+	provinces[home_i]["owner"] = Owner.PLAYER
+	# nazwy i właściciele: 6 wiosek, 6 obozów bandytów, reszta wolna
+	var names := PROV_NAMES.duplicate()
+	var order := []
+	for i in provinces.size():
+		if i != home_i:
+			order.append(i)
+	for i in range(order.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var t = order[i]
+		order[i] = order[j]
+		order[j] = t
+	provinces[home_i]["name"] = names[0]
+	var ni := 1
+	for idx in order.size():
+		var pi: int = order[idx]
+		provinces[pi]["name"] = names[ni % names.size()]
+		ni += 1
+		if idx < 12:
+			provinces[pi]["settled"] = true
+		if idx < 6:
+			provinces[pi]["owner"] = Owner.VILLAGE
+			provinces[pi]["color"] = VILLAGE_COLORS[idx]
+			provinces[pi]["kind"] = VILLAGE_KINDS[idx]
+			provinces[pi]["village"] = provinces[pi]["name"].split(" ")[-1]
+		elif idx < 12:
+			provinces[pi]["owner"] = Owner.BANDITS
+			provinces[pi]["color"] = Color(0.25, 0.20, 0.18)
+	# kotwice osad: najbliższy płaski teren od nasionka
+	var placed: Array = [HOME_C]
+	for p in provinces:
+		if p["owner"] == Owner.PLAYER:
+			continue
+		var a: Vector2 = p["seed"]
+		var found := a
+		for r in [0.0, 30.0, 60.0, 90.0, 120.0]:
+			var ok := false
+			for ang in 8:
+				var c2: Vector2 = a + Vector2(cos(ang * TAU / 8.0), sin(ang * TAU / 8.0)) * r
+				if not WORLD.grow(-60).has_point(c2):
+					continue
+				if p["owner"] != Owner.FREE and placed.any(func(q): return (q as Vector2).distance_to(c2) < 320.0):
+					continue
+				var mv := n_mount.get_noise_2d(c2.x, c2.y)
+				if mv < 0.1 and n_lake.get_noise_2d(c2.x, c2.y) < 0.3:
+					found = c2
+					ok = true
+					break
+			if ok:
+				break
+		p["anchor"] = found
+		if p["owner"] != Owner.FREE:
+			placed.append(found)
+
+
+## Indeks prowincji w punkcie (najbliższe nasionko, granice lekko pofalowane).
+func province_at(p: Vector3) -> int:
+	var v := Vector2(p.x, p.z) + Vector2(n_warp.get_noise_2d(p.x, p.z), n_warp.get_noise_2d(p.z + 500.0, p.x)) * 40.0
+	var bi := 0
+	var bd := INF
+	for i in provinces.size():
+		var d: float = v.distance_squared_to(provinces[i]["seed"])
+		if d < bd:
+			bd = d
+			bi = i
+	return bi
+
+
+func home_province() -> int:
+	return province_at(Vector3(32, 0, 32))
+
+
+func owner_name(o: int) -> String:
+	return ["wolna", "Twoja", "wioska", "bandyci"][o]
+
+
+## Osady (wioski i obozy) pojawiają się, gdy ich kawałek się wczyta.
+func _spawn_settlements(k: Vector2i) -> void:
+	for i in provinces.size():
+		var p: Dictionary = provinces[i]
+		if not p.get("settled", false) or p.get("destroyed", false):
+			continue
+		if village_nodes.has(i):
+			continue
+		var a: Vector2 = p["anchor"]
+		if key_of(Vector3(a.x, 0, a.y)) != k:
+			continue
+		village_nodes[i] = _make_village(i) if p.get("kind", "") != "" else _make_camp(i)
+
+
+func _make_village(i: int) -> Node3D:
+	var p: Dictionary = provinces[i]
+	var a: Vector2 = p["anchor"]
+	var root := Node3D.new()
+	root.position = Vector3(a.x, 0, a.y)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value + i * 101
+	var K = main.BuildingScript.Kind
+	var plan := [[K.HOUSE, 1], [K.HOUSE, 2], [K.TAVERN, 0], [K.HOUSE, 1], [K.CHAPEL, 0], [K.HOUSE, 3], [K.MARKET, 0], [K.HOUSE, 2], [K.WELL, 0]]
+	for j in plan.size():
+		var ang := TAU * j / (plan.size() - 1) + rng.randf_range(-0.1, 0.1)
+		var rad := 11.0 + rng.randf_range(-1.0, 2.0)
+		var pos := Vector3(cos(ang), 0, sin(ang)) * rad
+		if plan[j][0] == K.WELL:
+			pos = Vector3.ZERO
+		var bm: Dictionary = main.building_meshes[plan[j][0]]
+		var body: Mesh = bm["body"]
+		var glow: Mesh = bm["glow"]
+		if plan[j][0] == K.HOUSE and plan[j][1] > 1:
+			body = bm["levels"][plan[j][1] - 1]["body"]
+			glow = bm["levels"][plan[j][1] - 1]["glow"]
+		var b := Node3D.new()
+		b.position = pos
+		b.rotation.y = atan2(-pos.x, -pos.z) + PI if pos != Vector3.ZERO else 0.0
+		var mi := MeshInstance3D.new()
+		mi.mesh = body
+		b.add_child(mi)
+		var gi := MeshInstance3D.new()
+		gi.mesh = glow
+		b.add_child(gi)
+		root.add_child(b)
+	# sztandar w kolorze rodu
+	var v := {}
+	for y in 40:
+		v[Vector3i(0, y, 0)] = Color(0.40, 0.26, 0.14)
+	for y in range(26, 40):
+		for x in range(1, 11):
+			v[Vector3i(x, y, 0)] = p["color"] if (y < 38 and y > 27) or x % 3 else p["color"].darkened(0.3)
+	var ban := MeshInstance3D.new()
+	ban.mesh = VB.build_mesh(v)
+	ban.position = Vector3(2.5, 0, 2.5)
+	root.add_child(ban)
+	for j in 4:
+		var vil = main.VillagerScript.new()
+		vil.main = main
+		vil.shirt = p["color"].lightened(0.35)
+		vil.apron = p["color"].darkened(0.1)
+		vil.set_meta("t", "mieszkaniec wsi %s" % p["name"])
+		vil.position = Vector3(cos(j * 1.7) * 4.0, 0, sin(j * 1.7) * 4.0)
+		root.add_child(vil)
+	add_child(root)
+	return root
+
+
+func _make_camp(i: int) -> Node3D:
+	var a: Vector2 = provinces[i]["anchor"]
+	var root := Node3D.new()
+	root.position = Vector3(a.x, 0, a.y)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value + i * 77
+	var pal := MeshInstance3D.new()
+	pal.mesh = VB.build_mesh(BuildingsGen.palisade(rng, 60.0))
+	root.add_child(pal)
+	for j in 2:
+		var hut := MeshInstance3D.new()
+		hut.mesh = VB.build_mesh(BuildingsGen.bandit_hut(rng))
+		hut.position = Vector3(-2.5 + j * 5.0, 0, -2.0)
+		root.add_child(hut)
+	var fire := MeshInstance3D.new()
+	fire.mesh = VB.build_mesh(BuildingsGen.campfire_voxels(rng, false))
+	fire.position = Vector3(0, 0, 2.0)
+	root.add_child(fire)
+	var fl := MeshInstance3D.new()
+	fl.mesh = VB.build_mesh(BuildingsGen.campfire_flames(), VB.glow_material())
+	fl.position = fire.position
+	root.add_child(fl)
+	for j in 3:
+		var b = main.VillagerScript.new()
+		b.main = main
+		b.shirt = Color(0.30, 0.12, 0.10)
+		b.apron = Color(0.18, 0.16, 0.15)
+		b.hat_color = Color(0.20, 0.18, 0.17)
+		b.trousers = Color(0.22, 0.20, 0.18)
+		b.set_meta("t", "bandyta")
+		b.position = Vector3(cos(j * 2.1) * 2.2, 0, 2.0 + sin(j * 2.1) * 2.2)
+		root.add_child(b)
+	add_child(root)
+	return root
+
+
+# ======================= MAPA ŚWIATA =======================
+
+## Mapa świata 256 x 256 (8 m / piksel): teren + kolory prowincji + granice.
+func build_world_map() -> Image:
+	var S := 256
+	map_img = Image.create(S, S, false, Image.FORMAT_RGB8)
+	var pid := PackedInt32Array()
+	pid.resize(S * S)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	for z in S:
+		for x in S:
+			var wx := WORLD.position.x + (x + 0.5) * 8.0
+			var wz := WORLD.position.y + (z + 0.5) * 8.0
+			var s := Vector2i(T.LAND, BASE)
+			if not in_home(wx, wz):
+				s = sample(wx, wz)
+			var c := color_for(s, wx, wz, rng)
+			if s.x == T.LAND and n_forest.get_noise_2d(wx, wz) > 0.22 and Vector2(wx, wz).distance_to(HOME_C) > 40.0:
+				c = Color(0.20, 0.36, 0.12)
+			var pi := province_at(Vector3(wx, 0, wz))
+			pid[z * S + x] = pi
+			var o: int = provinces[pi]["owner"]
+			if o == Owner.PLAYER:
+				c = c.lerp(Color(0.95, 0.80, 0.30), 0.25)
+			elif o == Owner.VILLAGE:
+				c = c.lerp(provinces[pi]["color"], 0.22)
+			elif o == Owner.BANDITS:
+				c = c.lerp(Color(0.15, 0.10, 0.08), 0.30)
+			map_img.set_pixel(x, z, c)
+	for z in range(1, S):
+		for x in range(1, S):
+			var a := pid[z * S + x]
+			if a != pid[z * S + x - 1] or a != pid[(z - 1) * S + x]:
+				map_img.set_pixel(x, z, Color(0.12, 0.09, 0.06))
+	return map_img
+
+
+## Przed usunięciem świata (wyjście z gry, przeładowanie): poczekaj na wątki budujące kawałki.
+func _exit_tree() -> void:
+	streaming = false
+	wait_all()
