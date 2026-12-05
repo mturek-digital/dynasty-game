@@ -566,6 +566,47 @@ func _build_help(root: Control) -> void:
 		sb.focus_mode = Control.FOCUS_NONE
 		sb.pressed.connect(sv[1])
 		buttons.add_child(sb)
+	var grow := HBoxContainer.new()
+	grow.add_theme_constant_override("separation", 10)
+	col.add_child(grow)
+	grow.add_child(_label("Grafika:", 16))
+	var gopt := OptionButton.new()
+	for nm in main.GFX_NAMES:
+		gopt.add_item(nm)
+	gopt.selected = main.gfx_quality
+	gopt.focus_mode = Control.FOCUS_NONE
+	gopt.tooltip_text = "Wysoka – pełne cienie i światło (jak w konceptach). Średnia / Niska – płynniej na słabszym komputerze."
+	gopt.item_selected.connect(func(i): main.set_graphics(i))
+	grow.add_child(gopt)
+	grow.add_child(_label("F3 – licznik klatek (FPS)", 14))
+
+
+var fps_label: Label
+
+
+func toggle_fps() -> void:
+	if fps_label == null:
+		fps_label = Label.new()
+		fps_label.add_theme_font_size_override("font_size", 15)
+		fps_label.add_theme_color_override("font_color", Color(1.0, 1.0, 0.7))
+		fps_label.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+		fps_label.add_theme_constant_override("outline_size", 5)
+		fps_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+		fps_label.position = Vector2(-300, 52)
+		fps_label.size = Vector2(290, 60)
+		fps_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		fps_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		help_panel.get_parent().add_child(fps_label)
+		fps_label.visible = false
+	fps_label.visible = not fps_label.visible
+	set_process(fps_label.visible)
+
+
+func _process(_d: float) -> void:
+	if fps_label and fps_label.visible:
+		var tris := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
+		var calls := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
+		fps_label.text = "%d FPS\n%.1f mln trójkątów, %d wywołań\ngrafika: %s" % [Engine.get_frames_per_second(), tris / 1000000.0, calls, main.GFX_NAMES[main.gfx_quality]]
 
 
 func toggle_help() -> void:

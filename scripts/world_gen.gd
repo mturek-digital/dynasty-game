@@ -216,13 +216,22 @@ static func build_terrain(rng: RandomNumberGenerator) -> Node3D:
 	var terrain := Node3D.new()
 	terrain.name = "Terrain"
 	terrain.position.y = -BASE * VB.CUBE
-	var gm := MeshInstance3D.new()
-	gm.name = "Ground"
-	gm.mesh = VB.build_heightmap(W, D, heights, colors)
-	terrain.add_child(gm)
+	# grunt w kawałkach 8 x 8 m: karta rysuje tylko to, co widać na ekranie.
+	# Grunt nie rzuca cienia (jest prawie płaski), ale cienie domów, drzew i ludzi na nim leżą.
+	var ground := Node3D.new()
+	ground.name = "Ground"
+	terrain.add_child(ground)
+	var TILE := 80
+	for tz in range(0, D, TILE):
+		for tx in range(0, W, TILE):
+			var gm := MeshInstance3D.new()
+			gm.mesh = VB.build_heightmap(W, D, heights, colors, Rect2i(tx, tz, mini(TILE, W - tx), mini(TILE, D - tz)))
+			gm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			ground.add_child(gm)
 	var dm := MeshInstance3D.new()
 	dm.name = "Decor"
 	dm.mesh = VB.build_mesh(decor)
+	dm.add_to_group("small_props")   # przy niższej jakości grafiki bez cienia
 	terrain.add_child(dm)
 	return terrain
 

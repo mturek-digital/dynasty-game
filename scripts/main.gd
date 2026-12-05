@@ -404,6 +404,7 @@ func _setup_environment() -> void:
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	sun.directional_shadow_max_distance = 90.0
 	add_child(sun)
+	load_settings()
 
 
 func _spawn_trees() -> void:
@@ -471,6 +472,48 @@ func _setup_hud() -> void:
 	ui = UIScript.new()
 	add_child(ui)
 	ui.setup(self)
+
+
+# ======================= USTAWIENIA GRAFIKI =======================
+const SETTINGS_PATH := "user://ustawienia.cfg"
+const GFX_NAMES := ["Niska", "Średnia", "Wysoka"]
+static var gfx_quality := 2     # 2 = Wysoka (pełny wygląd z konceptów)
+
+
+func load_settings() -> void:
+	var cf := ConfigFile.new()
+	if cf.load(SETTINGS_PATH) == OK:
+		gfx_quality = clampi(int(cf.get_value("grafika", "jakosc", 2)), 0, 2)
+	apply_graphics(gfx_quality)
+
+
+func save_settings() -> void:
+	var cf := ConfigFile.new()
+	cf.set_value("grafika", "jakosc", gfx_quality)
+	cf.save(SETTINGS_PATH)
+
+
+## Wysoka = dokładnie wygląd z konceptów. Średnia i Niska – dla słabszych komputerów.
+func apply_graphics(q: int) -> void:
+	gfx_quality = clampi(q, 0, 2)
+	if env:
+		env.ssao_enabled = gfx_quality >= 1
+		env.ssil_enabled = gfx_quality >= 2
+	if sun:
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if gfx_quality == 2 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+		sun.directional_shadow_max_distance = [50.0, 70.0, 90.0][gfx_quality]
+	RenderingServer.directional_shadow_atlas_set_size([2048, 4096, 8192][gfx_quality], true)
+	if is_inside_tree():
+		get_viewport().msaa_3d = Viewport.MSAA_2X if gfx_quality >= 1 else Viewport.MSAA_DISABLED
+		var cs := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if gfx_quality == 2 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		for n in get_tree().get_nodes_in_group("small_props"):
+			n.cast_shadow = cs
+
+
+func set_graphics(q: int) -> void:
+	apply_graphics(q)
+	save_settings()
+	notify("Grafika: %s" % GFX_NAMES[gfx_quality], Color(0.75, 0.85, 1.0))
 
 
 func set_speed(sp: int) -> void:
@@ -1434,6 +1477,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_R:
 				if hero and count_done(BuildingScript.Kind.STABLE) > 0:
 					hero.set_mounted(not hero.mounted)
+			KEY_F3:
+				ui.toggle_fps()
 			KEY_F5:
 				save_game()
 			KEY_F9:

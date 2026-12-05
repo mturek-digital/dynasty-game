@@ -528,6 +528,16 @@ func _scene_tests() -> void:
 		tl2 += 0.1
 	check(m2.carriers.size() > 0 and m2.woodcutters.size() > 0, "po wczytaniu wioska dalej żyje")
 	m2.queue_free()
+	# ustawienia grafiki: Niska wyłącza efekty, Wysoka przywraca pełny wygląd
+	main.apply_graphics(0)
+	var low_ok: bool = not main.env.ssao_enabled and not main.env.ssil_enabled
+	main.apply_graphics(2)
+	check(low_ok and main.env.ssao_enabled and main.env.ssil_enabled and main.sun.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS, "ustawienia grafiki: Niska / Wysoka")
+	var ground_shadow := false
+	for g in main.find_child("Ground", true, false).get_children():
+		if g.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+			ground_shadow = true
+	check(not ground_shadow and main.find_child("Ground", true, false).get_child_count() == 64, "grunt doliny w 64 kawałkach, bez rzucania cienia")
 
 	# 14. Dodatki: dzień i noc, rozbiórka
 	var day0: int = main.day
@@ -865,6 +875,23 @@ func _world_tests() -> void:
 	var vil: Dictionary = W.provinces.filter(func(p): return p["owner"] == W.Owner.VILLAGE)[0]
 	var va: Vector2 = vil["anchor"]
 	check(not main.can_place(K.TOWER, Vector3(va.x + 30.0, 0, va.y)), "nie można stawiać wież na ziemi cudzej wioski")
+	# wczytywanie świata w tle (wątki), jak podczas jazdy władcy
+	W.streaming = true
+	var far := Vector3(420.0, 0, -310.0)
+	var ts0 := Time.get_ticks_msec()
+	while not W.chunks.has(W.key_of(far)) and Time.get_ticks_msec() - ts0 < 30000:
+		W.update(far, 50.0)
+		OS.delay_msec(5)
+	check(W.chunks.has(W.key_of(far)), "świat wczytuje się w tle wokół władcy (%d ms)" % (Time.get_ticks_msec() - ts0))
+	var far2 := Vector3(-500.0, 0, 520.0)
+	for i in 400:
+		W.update(far2, 50.0)
+		OS.delay_msec(5)
+		if W.chunks.has(W.key_of(far2)):
+			break
+	check(W.chunks.has(W.key_of(far2)) and not W.chunks.has(W.key_of(far)), "daleki kawałek świata jest zwalniany po odjeździe")
+	W.streaming = false
+	W.wait_all()
 	# mapa świata i minimapa
 	var t0 := Time.get_ticks_msec()
 	main.ui.toggle_world_map()

@@ -106,11 +106,13 @@ static func slope_color(c: Color) -> Color:
 	return Color(0.47, 0.34, 0.21) if c.g > c.r + 0.04 else c.darkened(0.22)
 
 
-static func build_heightmap(w: int, d: int, heights: PackedInt32Array, colors: PackedColorArray) -> ArrayMesh:
+static func build_heightmap(w: int, d: int, heights: PackedInt32Array, colors: PackedColorArray, area := Rect2i()) -> ArrayMesh:
 	var md := MeshData.new()
 	var side_faces := [0, 1, 4, 5]
-	for z in d:
-		for x in w:
+	if area.size == Vector2i.ZERO:
+		area = Rect2i(0, 0, w, d)
+	for z in range(area.position.y, area.end.y):
+		for x in range(area.position.x, area.end.x):
 			var i := z * w + x
 			var h := heights[i]
 			var c := colors[i]

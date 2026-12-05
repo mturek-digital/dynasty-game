@@ -141,3 +141,11 @@ Zrzut sceny: `godot --path . -s res://tests/screenshot.gd -- <sekundy> <zoom> pl
 - Pomysły na dalej: łańcuch żelaza (kopalnia, węgiel drzewny, huta), łucznicy i inne oddziały, więcej obozów/wrogów, ruiny do odkrycia, minimapa, dźwięki i muzyka, menu główne, samouczek, eksport na Windows
 - Etap „wydanie” (menu, dźwięk, Steam) – później
 - Uwaga z testów: cały ruch idzie przez jedną drogę tartak–magazyn, więc warto budować więcej dróg (korki)
+
+## Poprawki po recenzji kodu (5.12.2026, gałąź `poprawki-z-recenzji`)
+- Menu: nowe ziarno naprawdę buduje nową mapę. Kamera: C = powrót do władcy. Władca chodzi też na pauzie.
+- Zapis: lista mieszkańców (`people`: imię, cechy, zadowolenie, budynek/droga); wczytanie z flagą `loading` nie powtarza nagród budynków (renoma, koń, kronika), granice odtwarzane przed drogami.
+- Okno: `stretch canvas_items/expand`, start zmaksymalizowany. Mapa M liczona w wątku (`request_world_map` / `poll_world_map`).
+- Wydajność BEZ zmiany wyglądu: grunt doliny w 64 kawałkach 8×8 m bez rzucania cienia, `voxel.gdshader` z `cull_back` i chmurami tylko tam, gdzie mgła.
+- Ustawienia grafiki (F1 → „Grafika”, `user://ustawienia.cfg`): Wysoka = pełny wygląd (domyślna), Średnia (bez SSIL, cień 4096, 2 strefy), Niska (bez SSAO/SSIL, cień 2048, bez MSAA, drobiazgi bez cienia). F3 = licznik FPS.
+- Testy: 299 (zapis tej samej załogi, grafika, wczytywanie świata w tle).
