@@ -41,7 +41,7 @@ func _process(delta: float) -> void:
 		if follow.get("moving"):
 			free_look = false
 		if not free_look:
-			var tgt := Vector3(follow.position.x, 0, follow.position.z)
+			var tgt := Vector3(follow.position.x, follow.position.y, follow.position.z)
 			position = position.lerp(tgt, minf(1.0, delta * 5.0))
 		rotation.y = lerp_angle(rotation.y, yaw_target, minf(1.0, delta * 8.0))
 		cam.size = lerpf(cam.size, zoom, minf(1.0, delta * 10.0))

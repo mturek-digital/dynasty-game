@@ -853,6 +853,71 @@ func _world_tests() -> void:
 	W.results.erase(Vector2i(3, 0))
 	check(W.chunks.has(Vector2i(3, 0)) and W.thumbs.has(Vector2i(3, 0)), "kawałek dołączony do sceny z miniaturką")
 	check(W.sample(30.0, -20.0).x != W.T.MOUNTAIN and W.sample(60.0, -80.0).x != W.T.MOUNTAIN, "na północ od doliny nie ma gór")
+	# pagórki za doliną: łąki, wyższe kopce, wychodnie; brzeg schodzi do zera, da się przejść
+	var hi_n := 0.0
+	var meadows_n := 0
+	var rocks_n := 0
+	var samples_n := 0
+	for zi in 40:
+		for xi in 24:
+			var px := -6.0 + xi * 3.0
+			var pz := -6.0 - zi * 2.5
+			var ev: float = W.elev(px, pz)
+			hi_n = maxf(hi_n, ev)
+			samples_n += 1
+			if ev <= 0.0:
+				meadows_n += 1
+			if W.sample(px, pz).x == W.T.MOUNTAIN:
+				rocks_n += 1
+	var edge_h := 0.0
+	for xi in 20:
+		edge_h = maxf(edge_h, W.elev(-4.0 + xi * 3.5, -0.4))
+	check(edge_h == 0.0, "północny brzeg doliny jest na poziomie łąki (bez uskoku)")
+	check(meadows_n > 80 and hi_n >= 24.0, "na północy są łąki (%d) i wyższe wzgórza (do %d kostek)" % [meadows_n, int(hi_n)])
+	check(rocks_n >= 2 and rocks_n * 8 < samples_n, "są wychodnie skalne, ale nie mur (%d z %d)" % [rocks_n, samples_n])
+	var seam := 0.0
+	for i in 70:
+		var sx := 6.0 + i * 0.2
+		seam = maxf(seam, absf(W.elev(sx, -32.0) - W.elev(sx + 0.2, -32.0)))
+		seam = maxf(seam, absf(W.elev(0.0, -6.0 - i * 0.2) - W.elev(0.0, -6.2 - i * 0.2)))
+	check(seam <= 4.0, "na granicy kawałków skok wysokości to najwyżej jeden taras (%d kostek)" % int(seam))
+	var wx := 32.0
+	var wz := -1.0
+	var wstuck := false
+	for _i in 70:
+		var moved := false
+		for dx in [0.0, -2.0, 2.0, -4.0, 4.0]:
+			var q := Vector3(wx + dx, 0.0, wz - 1.2)
+			if W.walkable(q) and absf(W.surface_y(q.x, q.z) - W.surface_y(wx, wz)) <= 0.9:
+				wx = q.x
+				wz = q.z
+				moved = true
+				break
+		if not moved:
+			wstuck = true
+			break
+	check(not wstuck and wz < -60.0, "między wzgórzami da się przejść na północ (z=%.0f)" % wz)
+	var nk := Vector2i(0, -1)
+	var t_b := Time.get_ticks_msec()
+	W._build(nk)
+	check(Time.get_ticks_msec() - t_b < 2500, "kawałek północy liczy się bez zacięcia (%d ms)" % (Time.get_ticks_msec() - t_b))
+	var nr: Dictionary = W.results[nk]
+	check(nr["trees"].size() >= 4 and nr["boulders"].size() >= 1, "lasy albo zagajniki (%d drzew) i głazy (%d)" % [nr["trees"].size(), nr["boulders"].size()])
+	W._build(Vector2i(0, -2))
+	var lifted := 0
+	for tr2 in W.results[Vector2i(0, -2)]["trees"]:
+		if (tr2[0] as Vector3).y > 0.3:
+			lifted += 1
+	check(lifted > 0, "drzewa stoją na zboczu, a nie pod ziemią (%d)" % lifted)
+	W.results.erase(Vector2i(0, -2))
+	W._attach(nk, nr)
+	W.results.erase(nk)
+	var bp: Vector2 = nr["boulders"][0]
+	check(not main.hero_walkable(Vector3(bp.x, 0.0, bp.y)), "władca nie przechodzi przez głaz")
+	H.position = Vector3(32.0, 0.0, 1.0)
+	for _j in 100:
+		H.control(0.05, Vector2(0, -1), true, 0.0)
+	check(H.position.z < -10.0, "władca wychodzi z doliny na pagórki (z=%.0f, wys. %.1f m)" % [H.position.z, H.position.y])
 	# władca chodzi po świecie poza doliną
 	check(main.hero_walkable(Vector3(80.0, 0, 30.0)) or not W.walkable(Vector3(80.0, 0, 30.0)), "władca może wyjść poza dolinę")
 	# zajmowanie wolnej prowincji wieżą
