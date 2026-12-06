@@ -90,6 +90,40 @@ func setup(m: Node, s: int) -> void:
 
 # ======================= TEREN =======================
 
+## Pagórki na północ od doliny (kostki, przed tarasem). x = trawiaste wzgórze, y = wychodnia.
+## Przy brzegu doliny (z ≥ 0) wysokość schodzi do zera – ten sam poziom co łąka w world_gen, bez szwu.
+## Wygasa przed dalekimi górami i przed wejściem do jaskini, żeby nie zasypać otworu.
+func _north(x: float, z: float) -> Vector2:
+	if z > 0.6:
+		return Vector2.ZERO
+	var dh := Vector2(x, z).distance_to(HOME_C)
+	var near := 1.0 - smoothstep(145.0, 230.0, dh)
+	if near <= 0.001:
+		return Vector2.ZERO
+	var apron := smoothstep(0.6, -20.0, z)
+	var broad := n_hill.get_noise_2d(x, z) * 0.5 + 0.5
+	var mid := n_hill.get_noise_2d(x * 2.15 + 80.0, z * 2.15 - 40.0) * 0.5 + 0.5
+	# łąki zostają nisko; łagodne pagórki od średniego szumu, wyższe kopce na grzbietach
+	var gentle := pow(clampf((broad - 0.32) / 0.68, 0.0, 1.0), 1.15) * 16.0
+	gentle += pow(clampf((mid - 0.42) / 0.58, 0.0, 1.0), 1.25) * 12.0
+	gentle *= apron * near
+	var crest := clampf((broad - 0.56) / 0.30, 0.0, 1.0)
+	var high := crest * crest * (38.0 + mid * 26.0) * apron * near
+	var rock := 0.0
+	var gate := smoothstep(-15.0, -28.0, z) * near
+	if gate > 0.0:
+		var rk := n_detail.get_noise_2d(x * 1.25 + 18.0, z * 1.25)
+		var peak := clampf((rk - 0.38) / 0.24, 0.0, 1.0)
+		rock = peak * peak * 26.0 * gate * apron
+	var fade := 1.0
+	for c in cave_sites:
+		var cv: Vector3 = c
+		var d := Vector2(x - cv.x, z - cv.z).length()
+		if d < 14.0:
+			fade = minf(fade, smoothstep(6.0, 14.0, d))
+	return Vector2(gentle + high, rock) * fade
+
+
 ## Wysokość terenu ponad równiną (kostki): pogórze za doliną, góry z szumu, pagórki, wzgórza nad jaskiniami.
 ## Wszystko tarasami co 4 kostki – wygląda jak stopnie, a nie ściana.
 func elev(x: float, z: float) -> float:
@@ -107,6 +141,10 @@ func elev(x: float, z: float) -> float:
 	var hv := clampf((n_hill.get_noise_2d(x, z) - 0.30) / 0.45, 0.0, 1.0) * smoothstep(60.0, 110.0, dh)
 	if hv > 0.0:
 		e = maxf(e, pow(hv, 1.2) * 30.0 + 3.0)
+	# łagodne i wyższe wzgórza tuż za doliną (północ)
+	var nr := _north(x, z)
+	if nr.x + nr.y > 0.0:
+		e = maxf(e, nr.x + nr.y)
 	# wzgórze nad każdym wejściem do jaskini (otwór od południa, przed nim płasko)
 	for c in cave_sites:
 		var cv: Vector3 = c
@@ -132,7 +170,13 @@ func mountain(x: float, z: float) -> float:
 ## Rodzaj terenu i wysokość (w kostkach) w punkcie poza doliną startową.
 func sample(x: float, z: float) -> Vector2i:
 	var e := elev(x, z)
-	if e >= 4.0:
+	var nr := _north(x, z)
+	# trawiaste pagórki północy da się przejść; wychodnia (y) jest skałą
+	var north_hill := nr.x + nr.y > 0.5 and nr.x + nr.y + 0.5 >= e and nr.y < 8.0
+	var outcrop := nr.y >= 8.0 and nr.x + nr.y + 0.5 >= e
+	if e >= 4.0 and not north_hill:
+		return Vector2i(T.MOUNTAIN, BASE + int(e))
+	if outcrop and e >= 4.0:
 		return Vector2i(T.MOUNTAIN, BASE + int(e))
 	if _settled(x, z):
 		return Vector2i(T.LAND, BASE)
@@ -148,7 +192,8 @@ func sample(x: float, z: float) -> Vector2i:
 		if d <= w + 0.3:
 			return Vector2i(T.BEACH, BASE)
 	var dh := Vector2(x, z).distance_to(HOME_C)
-	if dh > 90.0:
+	# na pagórkach północy nie wycinamy jeziorek – zostałyby dziury w zboczu
+	if dh > 90.0 and not north_hill:
 		var rv := absf(n_river.get_noise_2d(x, z))
 		if rv < 0.011:
 			return Vector2i(T.RIVER, BASE - 2)
@@ -169,7 +214,17 @@ func sample(x: float, z: float) -> Vector2i:
 				if hh >= 4:
 					return Vector2i(T.MOUNTAIN, BASE + hh)    # skalna turnia – nie do przejścia
 				return Vector2i(T.LAND, BASE + hh)        # niski próg skalny
+	if north_hill and e >= 4.0:
+		return Vector2i(T.LAND, BASE + int(e))
 	return Vector2i(T.LAND, BASE)
+
+
+## Wysokość powierzchni w metrach (stopy władcy). Góry i jeziora nie są gruntem do stania.
+func surface_y(x: float, z: float) -> float:
+	var s := sample(x, z)
+	if s.x == T.MOUNTAIN or s.x == T.LAKE:
+		return 0.0
+	return (s.y - BASE) * VB.CUBE
 
 
 ## Kraina poza okolicą doliny: bagna, wrzosowiska, skaliste wzgórza albo zwykłe łąki z lasami.
@@ -219,6 +274,10 @@ func color_for(s: Vector2i, x: float, z: float, rng: RandomNumberGenerator) -> C
 	match s.x:
 		T.MOUNTAIN:
 			var e := s.y - BASE
+			var nr := _north(x, z)
+			if nr.y >= 8.0:
+				var moss := n_detail.get_noise_2d(x * 1.7, z * 1.7) > 0.15
+				return WorldGen.jitter(rng, Color(0.48, 0.55, 0.30) if moss else Color(0.56, 0.55, 0.52), 0.05)
 			if e < 20 and biome(x, z) == Biome.ROCKY:
 				return WorldGen.jitter(rng, Color(0.56, 0.55, 0.52) if (int(x * 5.0) + int(z * 5.0) + e) % 4 else Color(0.48, 0.47, 0.45), 0.05)
 			if e <= 14 and biome(x, z) == Biome.HEATH and n_detail.get_noise_2d(x * 1.3, z * 1.3) > 0.05:
@@ -263,7 +322,25 @@ func color_for(s: Vector2i, x: float, z: float, rng: RandomNumberGenerator) -> C
 				c = WorldGen.jitter(rng, Color(0.42, 0.48, 0.24), 0.04)
 	if n_forest.get_noise_2d(x, z) > 0.22:
 		c = c.darkened(0.12)
+	if s.x == T.LAND and s.y >= BASE + 16:
+		var ee := float(s.y - BASE)
+		var stone := WorldGen.jitter(rng, Color(0.52, 0.51, 0.48), 0.05)
+		c = c.lerp(stone, clampf((ee - 16.0) / 24.0, 0.0, 0.72))
 	return c
+
+
+## Głaz: zaokrąglona bryła z mchem na czubku. Zwraca środek w metrach świata (do kolizji).
+func _pile(decor: Dictionary, o: Vector2, cx: int, cz: int, top: int, br: int, bh: int, rng: RandomNumberGenerator) -> Vector2:
+	for gx in range(-br, br + 1):
+		for gz in range(-br, br + 1):
+			var dd := Vector2(gx, gz).length() / (br + 0.5)
+			if dd > 1.0:
+				continue
+			var hh := int(bh * (1.0 - dd * dd * 0.55))
+			for y in hh:
+				var moss := y >= hh - 1 and (gx + gz + y) % 3 != 0
+				decor[Vector3i(cx + gx, top + y, cz + gz)] = WorldGen.jitter(rng, Color(0.48, 0.55, 0.30) if moss else Color(0.57, 0.56, 0.53), 0.05)
+	return Vector2(o.x + (cx + 0.5) * 0.1, o.y + (cz + 0.5) * 0.1)
 
 
 # ======================= KAWAŁKI =======================
@@ -341,6 +418,7 @@ func _build(k: Vector2i) -> void:
 		var top := hts[(zi + 1) * M + xi + 1]
 		var wx := o.x + (xi + 0.5) * CELL * 0.1
 		var wz := o.y + (zi + 0.5) * CELL * 0.1
+		var dh_m := Vector2(wx, wz).distance_to(HOME_C)
 		var bio := biome(wx, wz)
 		if bio == Biome.HEATH and t % 2 == 0:
 			# kępki wrzosu
@@ -359,16 +437,18 @@ func _build(k: Vector2i) -> void:
 			continue
 		if bio == Biome.ROCKY and t % 25 == 0:
 			# głazy: zaokrąglone bryły 4–7 kostek, 3–7 wysokości
-			var br := 2 + t % 2
-			var bh := 3 + rng.randi_range(0, 4)
-			for gx in range(-br, br + 1):
-				for gz in range(-br, br + 1):
-					var dd := Vector2(gx, gz).length() / (br + 0.5)
-					if dd > 1.0:
-						continue
-					for y in int(bh * (1.0 - dd * dd * 0.6)):
-						decor[Vector3i(cx + gx, top + y, cz + gz)] = WorldGen.jitter(rng, Color(0.56, 0.55, 0.53) if y < bh - 1 else Color(0.50, 0.56, 0.30), 0.06)
-			boulders.append(Vector2(o.x + (cx + 0.5) * 0.1, o.y + (cz + 0.5) * 0.1))
+			boulders.append(_pile(decor, o, cx, cz, top, 2 + t % 2, 3 + rng.randi_range(0, 4), rng))
+			continue
+		if bio == Biome.MEADOW and wz < -16.0 and dh_m < 220.0 and t % 48 == 7 and _clear_of_caves(wx, wz, 8.0):
+			# głazy na pagórkach północy – rzadko, nie tarasują wyjścia z doliny
+			boulders.append(_pile(decor, o, cx, cz, top, 2 + t % 3, 4 + rng.randi_range(0, 4), rng))
+			continue
+		if bio == Biome.MEADOW and wz < -16.0 and dh_m < 220.0 and t % 11 == 3:
+			# drobne kamienie, niższe niż kolano – władca przez nie przechodzi
+			var rc := WorldGen.jitter(rng, Color(0.58, 0.57, 0.54), 0.06)
+			decor[Vector3i(cx, top, cz)] = rc
+			if t % 2 == 0:
+				decor[Vector3i(cx + 1, top, cz)] = rc.darkened(0.08)
 			continue
 		if bio == Biome.SWAMP and t % 40 == 1 and ty == T.LAND:
 			# martwe drzewo: goły pień z gałęziami
@@ -408,6 +488,9 @@ func _build(k: Vector2i) -> void:
 			# las tam, gdzie szum lasu jest wysoki; poza nim zagajniki i pojedyncze drzewa na łąkach
 			var fv := n_forest.get_noise_2d(x, z)
 			var dens := 0.75 if fv > 0.22 else (0.30 if fv > 0.05 else (0.12 if fv > -0.15 else 0.05))
+			# północ za doliną: wyraźniejsze lasy i zagajniki, otwarte łąki między nimi
+			if z < 1.0 and Vector2(x, z).distance_to(HOME_C) < 230.0:
+				dens = 0.92 if fv > 0.22 else (0.58 if fv > -0.02 else (0.20 if fv > -0.28 else 0.04))
 			match biome(x, z):
 				Biome.SWAMP:
 					dens *= 0.35
@@ -418,10 +501,10 @@ func _build(k: Vector2i) -> void:
 			if rng.randf() > dens:
 				continue
 			var s := sample(x, z)
-			if s.x != T.LAND or _near_settlement(x, z, 24.0):
+			if s.x != T.LAND or _near_settlement(x, z, 24.0) or not _clear_of_caves(x, z, 6.0):
 				continue
-			var near_m := mountain(x + 6.0, z) > 0.01 or mountain(x, z - 6.0) > 0.01
-			trees.append([Vector3(x - o.x, 0, z - o.y), 1 if near_m or fv > 0.45 else 0, rng.randf() * TAU, rng.randf_range(0.85, 1.15)])
+			var pine := s.y - BASE >= 24 or biome(x, z) == Biome.ROCKY
+			trees.append([Vector3(x - o.x, (s.y - BASE) * VB.CUBE, z - o.y), 1 if pine else 0, rng.randf() * TAU, rng.randf_range(0.85, 1.15)])
 		gz += step
 	# miniaturka 16 x 16 do minimapy (2 m / piksel)
 	var thumb := Image.create(16, 16, false, Image.FORMAT_RGB8)
@@ -432,6 +515,14 @@ func _build(k: Vector2i) -> void:
 	mutex.lock()
 	results[k] = {"verts": md.verts, "norms": md.norms, "cols": md.cols, "idx": md.idx, "decor": decor, "trees": trees, "thumb": thumb, "boulders": boulders}
 	mutex.unlock()
+
+
+func _clear_of_caves(x: float, z: float, r: float) -> bool:
+	for c in cave_sites:
+		var cv: Vector3 = c
+		if Vector2(x - cv.x, z - cv.z).length() < r:
+			return false
+	return true
 
 
 func _near_settlement(x: float, z: float, r: float) -> bool:
