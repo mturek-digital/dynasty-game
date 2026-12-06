@@ -1795,11 +1795,12 @@ func _food_tests() -> void:
 	main._serve_meal()
 	check(main.hunger_days >= 4 and main.free_people == free0 - 1, "skrajny głód: mieszkaniec odchodzi")
 	check(main.food_days_left() == 0, "pasek: zapas na 0 dni")
-	for i in pop * 3:
+	var now: int = main.population()
+	for i in now * 3:
 		main.storage.receive("fish")
-	check(main.food_days_left() == 3, "pasek: zapas na 3 dni")
+	check(main.food_days_left() == 3, "pasek: zapas na 3 dni (ludzie %d, jedzenie %d)" % [main.population(), main.food_stock()])
 	main.ui.refresh()
-	check(main.ui.people_label.text.contains("3 dni"), "interfejs pokazuje zapas jedzenia")
+	check(main.ui.people_label.text.contains("%d dni" % main.food_days_left()) and main.food_days_left() == 3, "interfejs pokazuje zapas jedzenia (%s)" % main.ui.people_label.text)
 	check(main.ui.warn_label.text.contains("Głód"), "interfejs ostrzega o głodzie")
 	var data: Dictionary = main.serialize()
 	check(int(data["hunger"]) == main.hunger_days and int(data["fed_day"]) == main.fed_day, "zapis pamięta głód i dobę posiłku")
