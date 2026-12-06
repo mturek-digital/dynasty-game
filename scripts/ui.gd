@@ -1257,7 +1257,8 @@ func refresh() -> void:
 		good_labels[g].text = "%d" % am
 		if g in ["meat", "fish", "ore", "coal", "iron"]:
 			good_labels[g].get_parent().visible = am > 0     # nowe towary – widoczne, gdy są w magazynie
-	people_label.text = "Ludzie %d/%d (wolni %d, wojsko %d)" % [main.population(), main.housing(), main.free_people, main.combat.soldiers.size()]
+	people_label.text = "Ludzie %d/%d (wolni %d, wojsko %d) · jedzenie %d dni" % [main.population(), main.housing(), main.free_people, main.combat.soldiers.size(), main.food_days_left()]
+	people_label.tooltip_text = "Zapas chleba, mięsa i ryb starczy na %d pełnych dób (1 porcja na osobę na dobę)." % main.food_days_left()
 	explored_label.text = ""
 	clock_label.text = main.clock_text()
 	gold_label.text = "Złoto %d" % main.gold
@@ -1280,6 +1281,10 @@ func refresh() -> void:
 	var warns := []
 	if not main.pending_roads.is_empty():
 		warns.append("⚠ %d dróg bez tragarza – postaw Dom!" % main.pending_roads.size())
+	if main.city_mode and main.hunger_days >= 1:
+		warns.append("⚠ Głód – od %d dni nie starcza jedzenia dla wszystkich" % main.hunger_days)
+	elif main.city_mode and main.population() > 0 and main.food_days_left() < 2:
+		warns.append("⚠ Jedzenia starczy na mniej niż 2 dni")
 	var c = main.combat
 	if c.alarm:
 		warns.append("🔔 ALARM – mieszkańcy w ukryciu (%d s)" % int(c.alarm_t))

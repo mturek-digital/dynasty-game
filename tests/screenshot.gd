@@ -217,6 +217,22 @@ func _process(_delta: float) -> bool:
 			args_cam = main.hero.position + Vector3(0, 0, 0.0)
 		if OS.get_cmdline_user_args().has("wladca"):
 			main.start_placing(2)
+		if OS.get_cmdline_user_args().has("jedzenie") or OS.get_cmdline_user_args().has("glod"):
+			main.city_mode = true
+			while main.storage.take("bread"):
+				pass
+			if OS.get_cmdline_user_args().has("jedzenie"):
+				for i in main.population() * 4:
+					main.storage.receive("bread")
+				for i in 6:
+					main.storage.receive("meat")
+				main.hunger_days = 0
+				main._serve_meal()
+			else:
+				main.hunger_days = 3
+				main._city_tick(3.1)
+			main.ui.refresh()
+			args_cam = main.STORAGE_POS
 		if OS.get_cmdline_user_args().has("domy"):
 			for i in 3:
 				var B = main.BuildingScript
