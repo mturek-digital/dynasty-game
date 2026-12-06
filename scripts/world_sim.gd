@@ -444,6 +444,9 @@ func ask(title: String, text: String, options: Array) -> void:
 
 func choose(code: String) -> void:
 	pending_event = {}
+	if code.begins_with("inc:") or code.begins_with("exp:"):
+		main.city.choose(code)
+		return
 	match code:
 		"brawl_punish":
 			_happy_all(-5.0)

@@ -111,6 +111,11 @@ func _process(_delta: float) -> bool:
 			main.territory.reveal(main.hero.position, 70.0)
 			main.territory.flush()
 			args_cam = main.hero.position + Vector3(-2, 0, -10)
+		if OS.get_cmdline_user_args().has("kraina"):
+			main.hero.position = args_cam + Vector3(0, 0, 4)
+			main.world.generate_sync(args_cam, 60.0)
+			main.territory.reveal(args_cam, 70.0)
+			main.territory.flush()
 		if OS.get_cmdline_user_args().has("zdaleka"):
 			var t1 := Time.get_ticks_msec()
 			main.world.generate_sync(Vector3(32, 0, 40), 110.0)

@@ -98,6 +98,16 @@ func tick(delta: float) -> void:
 			if position.distance_to(den) > 16.0:
 				state = State.RETURN
 				return
+			if target == combat.main.hero:
+				# władca: wilk gryzie co chwilę, dopóki nie zostanie ranny albo przegoniony
+				if position.distance_to(target.position) > 0.8:
+					_move(delta, target.position, SPEED)
+				else:
+					rotation.y = atan2(-(target.position.x - position.x), -(target.position.z - position.z))
+					if cooldown <= 0.0:
+						cooldown = 1.3
+						combat.wolf_bite_hero(self)
+				return
 			if _move(delta, target.position, SPEED):
 				combat.wolf_kill(self, target)
 				target = null

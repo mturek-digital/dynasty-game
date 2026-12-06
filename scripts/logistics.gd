@@ -30,6 +30,8 @@ class Road:
 
 	## Punkt na drodze w odległości s od flagi a.
 	func point_at(s: float) -> Vector3:
+		if points.is_empty():
+			return a.pos if a else Vector3.ZERO     # droga rozebrana (np. po pożarze)
 		s = clampf(s, 0.0, length)
 		for i in points.size() - 1:
 			var seg := points[i].distance_to(points[i + 1])

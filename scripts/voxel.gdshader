@@ -1,6 +1,6 @@
 // Materiał kostek: kolor z wierzchołka + mgła wojny (chmury nad nieodkrytym terenem).
 shader_type spatial;
-render_mode cull_disabled;
+render_mode cull_back;   // ściany kostek są przodem na zewnątrz (voxel_builder.gd)
 
 global uniform sampler2D fog_tex : filter_linear, hint_default_white;
 global uniform vec4 fog_rect;     // x0, z0, szerokość, głębokość mapy (m)
@@ -44,12 +44,15 @@ void fragment() {
 	vec2 uv = (wpos.xz - fog_rect.xy) / max(fog_rect.zw, vec2(0.001));
 	float outside = (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) ? 1.0 : 0.0;
 	float seen = mix(texture(fog_tex, clamp(uv, vec2(0.0), vec2(1.0))).r, 1.0, outside);
-	// chmury: kilka warstw szumu, powoli płyną
-	vec2 q = wpos.xz * 0.35 + vec2(TIME * 0.04, TIME * 0.02);
-	float n = noise(q) * 0.6 + noise(q * 2.3) * 0.3 + noise(q * 5.1) * 0.1;
-	vec3 cloud = mix(vec3(0.72, 0.76, 0.84), vec3(0.97, 0.97, 0.99), n);
 	float fog = 1.0 - smoothstep(0.0, 1.0, seen);
-	ALBEDO = mix(albedo, cloud * 0.55, fog);
-	EMISSION = cloud * 0.45 * fog;
+	ALBEDO = albedo;
+	if (fog > 0.002) {
+		// chmury: kilka warstw szumu, powoli płyną (liczone tylko tam, gdzie jest mgła)
+		vec2 q = wpos.xz * 0.35 + vec2(TIME * 0.04, TIME * 0.02);
+		float n = noise(q) * 0.6 + noise(q * 2.3) * 0.3 + noise(q * 5.1) * 0.1;
+		vec3 cloud = mix(vec3(0.72, 0.76, 0.84), vec3(0.97, 0.97, 0.99), n);
+		ALBEDO = mix(albedo, cloud * 0.55, fog);
+		EMISSION = cloud * 0.45 * fog;
+	}
 	ROUGHNESS = 0.95;
 }

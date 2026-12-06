@@ -9,16 +9,19 @@ const GOOD_COLORS := {
 	"log": Color(0.55, 0.36, 0.20), "plank": Color(0.88, 0.66, 0.38), "stone": Color(0.62, 0.62, 0.60),
 	"wheat": Color(0.95, 0.80, 0.35), "flour": Color(0.95, 0.93, 0.88), "bread": Color(0.80, 0.52, 0.24),
 	"weapon": Color(0.70, 0.74, 0.82),
+	"ore": Color(0.62, 0.36, 0.25), "coal": Color(0.20, 0.20, 0.22), "iron": Color(0.55, 0.58, 0.62),
+	"meat": Color(0.80, 0.32, 0.30), "fish": Color(0.55, 0.70, 0.80),
 }
 const CATEGORIES := [
 	["Wioska", [-1, K.HOUSE, K.WELL]],
 	["Drewno i kamień", [K.WOODCUTTER_HUT, K.FORESTER_HUT, K.SAWMILL, K.QUARRY]],
-	["Żywność", [K.FARM, K.WINDMILL, K.BAKERY]],
+	["Żelazo", [K.MINE, K.CHARCOAL, K.SMELTER]],
+	["Żywność", [K.FARM, K.WINDMILL, K.BAKERY, K.HUNTER, K.FISHER]],
 	["Obrona", [K.TOWER, K.SCOUT_HUT, K.BELL]],
-	["Wojsko", [K.SMITHY, K.BARRACKS, -5, -2, -3, -4]],
+	["Wojsko", [K.SMITHY, K.BARRACKS, -5, -6, -2, -3, -4]],
 	["Mury", [-10, -11, -12, -13, -14, -15]],
-	["Miasto", [K.MARKET, K.MINT, K.TOWN_HALL, K.STABLE, K.CASTLE]],
-	["Wiara i nauka", [K.CHAPEL, K.TAVERN, K.CHURCH, K.SCHOOL, K.CATHEDRAL]],
+	["Miasto", [K.MARKET, K.MINT, K.TOWN_HALL, K.STABLE, K.CASTLE, -20]],
+	["Wiara i nauka", [K.CHAPEL, K.TAVERN, K.CHURCH, K.SCHOOL, K.TRAINING_GROUND, K.CATHEDRAL]],
 ]
 const ROAD := -1
 const WOOD := Color(0.16, 0.11, 0.07, 0.92)
@@ -69,6 +72,9 @@ var level_panel: PanelContainer
 var level_text: RichTextLabel
 var crown_button: Button = null
 var upgrade_button: Button
+var trade_button: Button
+var market_panel: PanelContainer
+var market_box: VBoxContainer
 var people_panel: PanelContainer
 var people_list: RichTextLabel
 
@@ -169,7 +175,7 @@ func _build_top_bar(root: Control) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 7)
 	panel.add_child(row)
-	for g in ["log", "plank", "stone", "wheat", "flour", "bread", "weapon"]:
+	for g in ["log", "plank", "stone", "wheat", "flour", "bread", "weapon", "meat", "fish", "ore", "coal", "iron"]:
 		var chip := HBoxContainer.new()
 		chip.add_theme_constant_override("separation", 5)
 		var sw := ColorRect.new()
@@ -316,6 +322,19 @@ func _fill_menu() -> void:
 			b.text = "Droga\nflaga → flaga"
 			b.tooltip_text = "Rysuj drogę: klik na flagę początkową, potem końcową.\nNa każdy odcinek wychodzi tragarz (wolny mieszkaniec)."
 			b.pressed.connect(main.start_placing.bind(main.ROAD_MODE))
+		elif k == -20:
+			b.text = "Wyprawa\n2 wolnych ludzi"
+			b.tooltip_text = "Dwóch wolnych mieszkańców rusza w nieznane na ok. 2,5 min.\nWracają z raportem: złoto, towary, przedmiot dla władcy, nowy mieszkaniec… albo nie wszyscy wracają."
+			b.disabled = not main.city.can_expedition()
+			b.pressed.connect(func():
+				main.city.start_expedition()
+				_fill_menu())
+		elif k == -6:
+			b.text = "Szyk:\n%s" % main.combat.FORMATIONS[main.combat.formation]
+			b.tooltip_text = "Ustawienie wojska (kliknij, żeby zmienić).\nLinia – szeroki front, Kolumna – wąski marsz, Klin – uderzenie w jeden punkt."
+			b.pressed.connect(func():
+				main.combat.set_formation((main.combat.formation + 1) % main.combat.FORMATIONS.size())
+				_fill_menu())
 		elif k == -2:
 			b.text = "Zbiórka\nklik na mapie"
 			b.tooltip_text = "Wskaż miejsce, gdzie wojsko ma stanąć w szyku."
@@ -325,11 +344,11 @@ func _fill_menu() -> void:
 			b.tooltip_text = "Wojsko i katapulty ruszają na obóz bandytów na wschodzie."
 			b.pressed.connect(func(): main.combat.attack_camp())
 		elif k == -5:
-			var tn := ["Miecznik", "Włócznik", "Łucznik", "Konnica"]
+			var tn := ["Miecznik", "Włócznik", "Łucznik", "Konnica", "Kusznik"]
 			b.text = "Szkolenie:\n%s" % tn[main.train_type]
-			b.tooltip_text = "Kogo szkolą koszary (kliknij, żeby zmienić).\nMiecznik – zwykły, Włócznik – wytrzymały, Łucznik – strzela z 6 m, Konnica – szybka i silna (wymaga stajni)."
+			b.tooltip_text = "Kogo szkolą koszary (kliknij, żeby zmienić).\nMiecznik – zwykły, Włócznik – wytrzymały, Łucznik – strzela z 6 m, Konnica – szybka i silna (wymaga stajni),\nKusznik – strzela z 8 m, mocno (każdy kosztuje dodatkowo 1 żelazo)."
 			b.pressed.connect(func():
-				main.train_type = (main.train_type + 1) % 4
+				main.train_type = (main.train_type + 1) % 5
 				_fill_menu())
 		elif k == -10 or k == -11:
 			var lv := 1 if k == -10 else 2
@@ -434,7 +453,63 @@ func _build_info(root: Control) -> void:
 		if info_target != null and info_target != main.storage:
 			main.upgrade_house(info_target))
 	col.add_child(upgrade_button)
+	trade_button = Button.new()
+	trade_button.text = "Handluj na targu"
+	trade_button.focus_mode = Control.FOCUS_NONE
+	trade_button.add_theme_color_override("font_color", Color(0.95, 0.85, 0.45))
+	trade_button.pressed.connect(toggle_market)
+	col.add_child(trade_button)
 	col.add_child(demolish_button)
+	_build_market(root)
+
+
+# ---------- targ: kupno i sprzedaż po zmiennych cenach ----------
+
+func _build_market(root: Control) -> void:
+	market_panel = PanelContainer.new()
+	_anchor(market_panel, 0.5, 0.5, -250, -230, 250, -230)
+	market_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	market_panel.visible = false
+	root.add_child(market_panel)
+	var col := VBoxContainer.new()
+	market_panel.add_child(col)
+	col.add_child(_label("Plac targowy – ceny zmieniają się co minutę", 18, GOLD))
+	market_box = VBoxContainer.new()
+	col.add_child(market_box)
+	var close := Button.new()
+	close.text = "Zamknij"
+	close.focus_mode = Control.FOCUS_NONE
+	close.pressed.connect(toggle_market)
+	col.add_child(close)
+
+
+func toggle_market() -> void:
+	market_panel.visible = not market_panel.visible
+	if market_panel.visible:
+		_fill_market()
+
+
+func _fill_market() -> void:
+	for c in market_box.get_children():
+		c.queue_free()
+	var C = main.city
+	for g in C.BASE_PRICE:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		market_box.add_child(row)
+		var arrow: String = ["▼", "•", "▲"][C.trend.get(g, 0) + 1]
+		var l := _label("%s %s (masz %d)" % [arrow, main.GOOD_NAMES[g].capitalize(), main.storage.amount(g)], 15)
+		l.custom_minimum_size = Vector2(190, 0)
+		row.add_child(l)
+		for sell in [true, false]:
+			var b := Button.new()
+			b.focus_mode = Control.FOCUS_NONE
+			b.text = ("Sprzedaj +%d zł" % C.sell_price(g)) if sell else ("Kup −%d zł" % C.buy_price(g))
+			b.disabled = (sell and main.storage.amount(g) == 0) or (not sell and main.gold < C.buy_price(g))
+			b.pressed.connect(func():
+				C.trade(g, sell)
+				_fill_market())
+			row.add_child(b)
 
 
 func show_info(target) -> void:
@@ -452,14 +527,19 @@ func _update_info() -> void:
 	if info_target == null:
 		return
 	demolish_button.visible = info_target != main.storage
+	trade_button.visible = false
 	assign_button.visible = false
 	rush_button.visible = false
 	upgrade_button.visible = false
 	if info_target == main.storage:
 		info_title.text = "Magazyn"
 		var lines := ["Tu trafiają wszystkie towary. Tragarze rozwożą je drogami na budowy i do przetwórni.", ""]
-		for g in ["log", "plank", "stone", "wheat", "flour", "bread", "weapon"]:
+		for g in main.GOOD_NAMES:
 			lines.append("%s: %d" % [main.GOOD_NAMES[g].capitalize(), main.storage.amount(g)])
+		var inc0 = main.city.incident_at(null)
+		if inc0:
+			lines.append("")
+			lines.append("⚠ %s! Podejdź tu władcą albo zapłać %d złota." % [main.city.INCIDENTS[inc0["kind"]]["name"], main.city.INCIDENTS[inc0["kind"]]["cost"]])
 		info_body.text = "\n".join(lines)
 		return
 	if not is_instance_valid(info_target):
@@ -486,9 +566,16 @@ func _update_info() -> void:
 	rush_button.visible = b.done and BuildingScript.RUSH_OUT.has(b.kind)
 	rush_button.disabled = b.rush_cd > 0.0
 	rush_button.text = "Pośpiech!" if b.rush_cd <= 0.0 else "Pośpiech (%d s)" % int(b.rush_cd)
-	if b.done and BuildingScript.RECIPES.has(b.kind):
+	if b.done and BuildingScript.RECIPES.has(b.kind) and BuildingScript.RECIPES[b.kind].has("in"):
 		var r: Dictionary = BuildingScript.RECIPES[b.kind]
 		lines2.append("Surowiec na miejscu: %s %d" % [main.GOOD_NAMES[r["in"]], b.stock.get(r["in"], 0)])
+	var nb: float = main.city.neighbor_bonus(b)
+	if nb > 1.01:
+		lines2.append("Sąsiedztwo: +%d%% (takie same budynki obok siebie pracują szybciej)" % int(round((nb - 1.0) * 100.0)))
+	var inc = main.city.incident_at(b)
+	if inc:
+		lines2.append("⚠ %s! Podejdź tu władcą albo zapłać %d złota." % [main.city.INCIDENTS[inc["kind"]]["name"], main.city.INCIDENTS[inc["kind"]]["cost"]])
+	trade_button.visible = b.done and b.kind == BuildingScript.Kind.MARKET
 	info_body.text = "\n".join(lines2)
 
 
@@ -532,6 +619,7 @@ func _build_help(root: Control) -> void:
 	col.add_child(_label("Kostkowe Królestwo – menu i pomoc", 22, GOLD))
 	var t := _label("""• Władca: WASD / strzałki – chodzenie, Shift – bieg. Kamera jedzie za władcą.
   Dwa palce na gładziku / środkowy przycisk – rozejrzyj się, C – kamera wraca do władcy. Kółko – zoom, Q / E – obrót.
+  X – cios mieczem (wilki i bandyci atakują też władcę), G – drużyna żołnierzy idzie za władcą.
 • Budowa: tylko w zasięgu władcy (złoty krąg, 12 m) albo wieży strażniczej. Wybierz budynek na dole i kliknij miejsce.
   Prawy przycisk lub Esc – anuluj. Gdy władca jest daleko od magazynu, rządzi namiestnik (praca –10%).
 • Złoto: podatki o świcie i skarby z ruin. Obozowisko wędrowców (na południu): F – werbunek za 5 złota.
@@ -566,6 +654,62 @@ func _build_help(root: Control) -> void:
 		sb.focus_mode = Control.FOCUS_NONE
 		sb.pressed.connect(sv[1])
 		buttons.add_child(sb)
+	var grow := HBoxContainer.new()
+	grow.add_theme_constant_override("separation", 10)
+	col.add_child(grow)
+	grow.add_child(_label("Grafika:", 16))
+	var gopt := OptionButton.new()
+	for nm in main.GFX_NAMES:
+		gopt.add_item(nm)
+	gopt.selected = main.gfx_quality
+	gopt.focus_mode = Control.FOCUS_NONE
+	gopt.tooltip_text = "Wysoka – pełne cienie i światło (jak w konceptach). Średnia / Niska – płynniej na słabszym komputerze."
+	gopt.item_selected.connect(func(i): main.set_graphics(i))
+	grow.add_child(gopt)
+	grow.add_child(_label("F3 – licznik klatek (FPS)", 14))
+	var arow := HBoxContainer.new()
+	arow.add_theme_constant_override("separation", 14)
+	col.add_child(arow)
+	var cm := CheckBox.new()
+	cm.text = "Muzyka"
+	cm.button_pressed = main.music_on
+	cm.focus_mode = Control.FOCUS_NONE
+	arow.add_child(cm)
+	var ce := CheckBox.new()
+	ce.text = "Dźwięki"
+	ce.button_pressed = main.sound_on
+	ce.focus_mode = Control.FOCUS_NONE
+	arow.add_child(ce)
+	cm.toggled.connect(func(on): main.set_audio(on, ce.button_pressed))
+	ce.toggled.connect(func(on): main.set_audio(cm.button_pressed, on))
+
+
+var fps_label: Label
+
+
+func toggle_fps() -> void:
+	if fps_label == null:
+		fps_label = Label.new()
+		fps_label.add_theme_font_size_override("font_size", 15)
+		fps_label.add_theme_color_override("font_color", Color(1.0, 1.0, 0.7))
+		fps_label.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+		fps_label.add_theme_constant_override("outline_size", 5)
+		fps_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+		fps_label.position = Vector2(-300, 52)
+		fps_label.size = Vector2(290, 60)
+		fps_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		fps_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		help_panel.get_parent().add_child(fps_label)
+		fps_label.visible = false
+	fps_label.visible = not fps_label.visible
+	set_process(fps_label.visible)
+
+
+func _process(_d: float) -> void:
+	if fps_label and fps_label.visible:
+		var tris := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
+		var calls := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
+		fps_label.text = "%d FPS\n%.1f mln trójkątów, %d wywołań\ngrafika: %s" % [Engine.get_frames_per_second(), tris / 1000000.0, calls, main.GFX_NAMES[main.gfx_quality]]
 
 
 func toggle_help() -> void:
@@ -1027,6 +1171,9 @@ func _build_world_map(root: Control) -> void:
 	col.add_child(map_label)
 
 
+var map_wait := false
+
+
 func toggle_world_map() -> void:
 	map_panel.visible = not map_panel.visible
 	if map_panel.visible:
@@ -1035,8 +1182,16 @@ func toggle_world_map() -> void:
 
 func _update_world_map() -> void:
 	var W = main.world
-	if W.map_img == null:
-		W.build_world_map()
+	if W.map_base == null or W.map_task != -1:
+		if not W.poll_world_map():
+			if W.map_task == -1:
+				W.request_world_map()
+			map_label.text = "Rysuję mapę świata…"
+			map_wait = true
+			return
+	# kolory prowincji z tej chwili, nie z pierwszego otwarcia mapy
+	W.rebake_map_owners()
+	map_wait = false
 	var img: Image = W.map_img.duplicate()
 	var T = main.territory
 	var S := img.get_width()
@@ -1095,8 +1250,13 @@ func _on_map_input(ev: InputEvent) -> void:
 # ---------- odświeżanie ----------
 
 func refresh() -> void:
+	if map_wait and map_panel.visible and main.world and main.world.poll_world_map():
+		_update_world_map()
 	for g in good_labels:
-		good_labels[g].text = "%d" % main.storage.amount(g)
+		var am: int = main.storage.amount(g)
+		good_labels[g].text = "%d" % am
+		if g in ["meat", "fish", "ore", "coal", "iron"]:
+			good_labels[g].get_parent().visible = am > 0     # nowe towary – widoczne, gdy są w magazynie
 	people_label.text = "Ludzie %d/%d (wolni %d, wojsko %d)" % [main.population(), main.housing(), main.free_people, main.combat.soldiers.size()]
 	explored_label.text = ""
 	clock_label.text = main.clock_text()

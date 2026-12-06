@@ -3,6 +3,7 @@ extends Node
 ## wojny wypowiadane przez wrogie wioski (ich wojsko maszeruje na Twoją osadę), trybut od podbitych.
 
 const BanditScript = preload("res://scripts/bandit.gd")
+const SoldierScript = preload("res://scripts/soldier.gd")
 
 var main: Node
 var rng := RandomNumberGenerator.new()
@@ -17,10 +18,14 @@ func setup(m: Node) -> void:
 	rng.seed = 777
 
 
+## Siła wyprawy z tablicy rodzajów wojska. Kusznik (indeks 4) też ma wagę – brak jej zerował całą armię.
 func _army_power(types: Array) -> float:
 	var p := 0.0
+	var n := SoldierScript.TYPES.size()
 	for t in types:
-		p += [1.0, 1.2, 1.1, 2.0][t]
+		var i := int(t)
+		if i >= 0 and i < n:
+			p += float(SoldierScript.TYPES[i]["power"])
 	return p
 
 
@@ -94,7 +99,7 @@ func _resolve(e: Dictionary) -> void:
 			if war_with == i:
 				war_with = -1
 			msg = "ZWYCIĘSTWO! %s się poddaje – prowincja %s jest Twoja, wioska płaci trybut 10 złota dziennie (straty: %d)." % [p["village"], p["name"], lost]
-		main.world.map_img = null
+		main.world.refresh_map_owners()
 		main.hero.gain_xp(60 if led else 20)
 	else:
 		msg = "Porażka pod %s. Wojsko wraca z niczym (straty: %d)." % [p["name"], lost]
@@ -171,6 +176,20 @@ func _enemy_attack(i: int) -> void:
 		main.combat.add_child(b)
 		main.combat.bandits.append(b)
 		enemy_army.append(b)
+	# oblężenie: na osadę z murami wróg przyciąga taran
+	var siege: bool = main.walls != null and main.walls.segs.size() > 0
+	if siege:
+		var rb := BanditScript.new()
+		rb.combat = main.combat
+		rb.main = main
+		rb.army = true
+		rb.shirt = (p["color"] as Color)
+		rb.home = Vector3(start.x, 0, start.y)
+		rb.position = Vector3(start.x - 1.5, 0, start.y - 1.5)
+		main.combat.add_child(rb)
+		rb.make_ram()
+		main.combat.bandits.append(rb)
+		enemy_army.append(rb)
 	if main.dynasty and not main.dynasty.allies().is_empty():
 		var ally: Dictionary = W.provinces[main.dynasty.allies()[0]]
 		for k in 3:
@@ -184,8 +203,8 @@ func _enemy_attack(i: int) -> void:
 			main.combat.soldiers.append(s)
 		main.combat._assign_slots()
 		main.notify("Sojusznik %s przysyła 3 włóczników na pomoc!" % ally["name"], Color(0.75, 0.95, 0.65))
-	main.sim.send_messenger("WOJNA! %s z wioski %s wysłał na nas %d wojowników. Nadchodzą od strony %s – przygotuj mury, bramy i wojsko!" % [
-		main.sim.village(i).get("ruler", "Władca"), p["name"], n, _dir_name(dir)], "war")
+	main.sim.send_messenger("WOJNA! %s z wioski %s wysłał na nas %d wojowników%s. Nadchodzą od strony %s – przygotuj mury, bramy i wojsko!" % [
+		main.sim.village(i).get("ruler", "Władca"), p["name"], n, " i TARAN – to oblężenie" if siege else "", _dir_name(dir)], "war")
 
 
 func _dir_name(d: Vector2) -> String:
