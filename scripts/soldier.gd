@@ -18,6 +18,7 @@ const TYPES := [
 	{"name": "Włócznik", "hp": 8, "dmg": 1, "reach": 1.1, "speed": 1.5, "power": 1.2},
 	{"name": "Łucznik", "hp": 4, "dmg": 1, "reach": 6.0, "speed": 1.6, "power": 1.1},
 	{"name": "Konnica", "hp": 10, "dmg": 2, "reach": 0.9, "speed": 3.0, "power": 2.0},
+	{"name": "Kusznik", "hp": 5, "dmg": 2, "reach": 8.0, "speed": 1.5, "power": 1.5},
 ]
 var utype := 0
 
@@ -35,6 +36,10 @@ func set_type(t: int) -> void:
 			hat_color = Color(0.25, 0.40, 0.20)
 		3:
 			apron = Color(0.70, 0.55, 0.15)
+		4:
+			tool = Tool.NONE
+			apron = Color(0.45, 0.20, 0.45)
+			hat_color = Color(0.55, 0.56, 0.60)
 
 
 func _build_extra() -> void:
@@ -47,6 +52,10 @@ func _build_extra() -> void:
 			# łuk
 			_box(arm_l, Vector3(0.04, 0.9, 0.04), Vector3(-0.05, -0.45, -0.12), Color(0.45, 0.28, 0.16))
 			_box(arm_l, Vector3(0.01, 0.86, 0.01), Vector3(-0.05, -0.45, -0.02), Color(0.90, 0.88, 0.80))
+		4:
+			# kusza: łoże i poprzeczny łuk z żelaza
+			_box(arm_r, Vector3(0.06, 0.06, 0.6), Vector3(0, -0.55, -0.2), Color(0.45, 0.28, 0.16))
+			_box(arm_r, Vector3(0.55, 0.04, 0.05), Vector3(0, -0.55, -0.45), Color(0.55, 0.58, 0.62))
 		3:
 			# koń pod jeźdźcem
 			var horse := _pivot(self, Vector3.ZERO)
@@ -90,11 +99,11 @@ func tick(delta: float) -> void:
 	if foe and position.distance_to(slot) < 9.0:
 		state = State.FIGHT
 		var reach: float = TYPES[utype]["reach"]
-		if utype == 2 and position.distance_to(foe.position) <= reach:
+		if (utype == 2 or utype == 4) and position.distance_to(foe.position) <= reach:
 			_face(foe.position)
 			if attack_t <= 0.0:
-				attack_t = 1.4
-				combat._shoot(position + Vector3(0, 1.4, 0), foe)
+				attack_t = 1.4 if utype == 2 else 2.0
+				combat._shoot(position + Vector3(0, 1.4, 0), foe, TYPES[utype]["dmg"])
 			_animate_rest()
 			return
 		if position.distance_to(foe.position) > reach:

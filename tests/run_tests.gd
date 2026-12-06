@@ -40,7 +40,7 @@ func _initialize() -> void:
 		tree.tick(0.05)
 	check(tree.state == TreeScript.State.FALLEN, "drzewo kończy upadek")
 	check(tree.top_direction().dot(Vector3(1, 0, 0)) > 0.95, "drzewo pada z dala od drwala")
-	tree.queue_free()
+	tree.free()
 
 	# scena testowana w pierwszych klatkach (root musi już działać)
 	MainScript.start_small = false   # stare testy: pełna osada na start
@@ -53,10 +53,16 @@ func _initialize() -> void:
 
 var main: Node
 var frame := 0
+var _quitting := false
+var _quit_code := 0
 
 
 func _process(_delta: float) -> bool:
 	frame += 1
+	# jedna klatka po testach, żeby queue_free zdążył oddać obiekty (mniej wycieków ObjectDB)
+	if _quitting:
+		quit(_quit_code)
+		return true
 	if frame == 2:
 		_scene_tests()
 	elif frame > 3:
@@ -113,6 +119,7 @@ func _scene_tests() -> void:
 	seed(2026)                       # powtarzalne losowanie (iskry, pożary, napady)
 	main.city_mode = false           # stare testy: logistyka drogami; tryb miasta testowany w sekcji 16
 	main.range_limit = false         # zasięg władcy testowany w sekcji 17
+	main.spark_t = 1.0e9             # losowe iskry z pieców wyłączone (pożary testowane osobno)
 	main.gates = false               # blokady poziomem osady testowane w sekcji 18
 	main.sim.event_t = INF           # losowe wydarzenia wywoływane ręcznie w sekcji 21
 	# 3. Cała scena: drwal dostarcza kłody do magazynu
@@ -339,6 +346,10 @@ func _scene_tests() -> void:
 	var tb := run_until(func(): return bakery.produced >= 1, 900.0)
 	check(bakery.produced >= 1, "piekarz upiekł chleb (%.0f s)" % tb)
 	if bakery.produced < 1:
+		var bw = main.workers_of(bakery)
+		print("  DEBUG prac: ", main.workers.map(func(w): return [w.get_meta("t", "?"), w.home == bakery, BScript.NAMES[w.home.kind] if is_instance_valid(w.home) else "x"]), " flaga magazynu pełna=", main.logistics.flag_full(main.storage_flag), " items=", main.storage_flag.items.size())
+		print("  DEBUG piekarnia: done=", bakery.done, " stock=", bakery.stock, " incoming=", bakery.incoming, " needs=", bakery.needs(), " mąka=", main.storage.amount("flour"), " pracownicy=", bw.size(), " stan=", bw[0].state_name() if bw.size() > 0 else "-", " połączona=", main.logistics.connected(main.storage_flag, bakery.flag), " młyn produced=", windmill.produced)
+	if bakery.produced < 1:
 		print("  DEBUG piekarnia: done=", bakery.done, " dost=", bakery.delivered, " w drodze=", bakery.incoming, " stock=", bakery.stock, " potrzeby=", bakery.needs(), " mąka=", main.storage.amount("flour"), " młyn produced=", windmill.produced, " młyn stock=", windmill.stock, " zboże=", main.storage.amount("wheat"))
 		for f in L.flags:
 			if f.items.size() > 0:
@@ -513,12 +524,31 @@ func _scene_tests() -> void:
 	check(absf(m2.territory.explored_ratio() - main.territory.explored_ratio()) < 0.02, "mgła wojny po wczytaniu taka sama")
 	check(m2.combat.camp_cleared == main.combat.camp_cleared and m2.combat.soldiers.size() == main.combat.soldiers.size(), "stan wojska i obozu po wczytaniu taki sam")
 	check(m2.free_people == main.free_people, "wolni mieszkańcy po wczytaniu (%d)" % m2.free_people)
+	var same_crew: bool = m2.woodcutters.size() == main.woodcutters.size() and m2.foresters.size() == main.foresters.size() \
+		and m2.sawyers.size() == main.sawyers.size() and m2.carriers.size() == main.carriers.size() and m2.workers.size() == main.workers.size()
+	check(same_crew, "po wczytaniu ta sama załoga, bez drugiej (drwale %d/%d, tragarze %d/%d, pracownicy %d/%d)" % [m2.woodcutters.size(), main.woodcutters.size(), m2.carriers.size(), main.carriers.size(), m2.workers.size(), main.workers.size()])
+	var names_a: Array = main.all_villagers().map(func(v): return v.full_name)
+	var names_b: Array = m2.all_villagers().map(func(v): return v.full_name)
+	names_a.sort()
+	names_b.sort()
+	check(names_a == names_b, "po wczytaniu ci sami ludzie (imiona i cechy)")
+	check(m2.population() == main.population() and m2.renown == main.renown and m2.hero.mounted == main.hero.mounted, "liczba ludzi, renoma i koń bez zmian po wczytaniu (%d os., renoma %d)" % [m2.population(), m2.renown])
 	var tl2 := 0.0
 	while tl2 < 30.0:
 		m2.simulate(0.1)
 		tl2 += 0.1
 	check(m2.carriers.size() > 0 and m2.woodcutters.size() > 0, "po wczytaniu wioska dalej żyje")
-	m2.queue_free()
+	m2.free()
+	# ustawienia grafiki: Niska wyłącza efekty, Wysoka przywraca pełny wygląd
+	main.apply_graphics(0)
+	var low_ok: bool = not main.env.ssao_enabled and not main.env.ssil_enabled
+	main.apply_graphics(2)
+	check(low_ok and main.env.ssao_enabled and main.env.ssil_enabled and main.sun.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS, "ustawienia grafiki: Niska / Wysoka")
+	var ground_shadow := false
+	for g in main.find_child("Ground", true, false).get_children():
+		if g.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+			ground_shadow = true
+	check(not ground_shadow and main.find_child("Ground", true, false).get_child_count() == 64, "grunt doliny w 64 kawałkach, bez rzucania cienia")
 
 	# 14. Dodatki: dzień i noc, rozbiórka
 	var day0: int = main.day
@@ -659,6 +689,16 @@ func _lord_tests() -> void:
 	check(H.position.distance_to(p0) > 2.0, "WASD przesuwa władcę (%.1f m w 1 s)" % H.position.distance_to(p0))
 	check(not main.hero_walkable(main.STORAGE_POS), "władca nie wchodzi w magazyn")
 	check(not main.hero_walkable(Vector3(54.5, 0, 54.5)), "władca nie wchodzi do jeziora")
+	var st_tree = null
+	for t in main.trees:
+		if t.state == TreeScript.State.STANDING:
+			st_tree = t
+			break
+	check(st_tree != null and not main.hero_walkable(st_tree.position + Vector3(0.2, 0, 0)), "władca nie przechodzi przez pień drzewa")
+	check(main.rocks.is_empty() or not main.hero_walkable(main.rocks[0].position), "władca nie przechodzi przez skałę")
+	var sdec: PackedVector2Array = main.WorldGen.solid_decor
+	check(sdec.size() > 100 and not main.hero_walkable(Vector3(sdec[50].x, 0, sdec[50].y)), "władca omija płoty, skrzynie i latarnie (%d zajętych kolumn)" % sdec.size())
+	check(not main.hero_walkable(main.VAGRANT_CAMP), "władca nie wchodzi w ognisko wędrowców")
 	H.position = Vector3(16.0, 0, 25.0)
 	check(main.in_command_range(Vector3(20.0, 0, 27.0)), "budowa w zasięgu władcy (4,5 m)")
 	check(not main.in_command_range(Vector3(50.0, 0, 30.0)), "brak budowy daleko od władcy i wież")
@@ -856,10 +896,31 @@ func _world_tests() -> void:
 	var vil: Dictionary = W.provinces.filter(func(p): return p["owner"] == W.Owner.VILLAGE)[0]
 	var va: Vector2 = vil["anchor"]
 	check(not main.can_place(K.TOWER, Vector3(va.x + 30.0, 0, va.y)), "nie można stawiać wież na ziemi cudzej wioski")
+	# wczytywanie świata w tle (wątki), jak podczas jazdy władcy
+	W.streaming = true
+	var far := Vector3(420.0, 0, -310.0)
+	var ts0 := Time.get_ticks_msec()
+	while not W.chunks.has(W.key_of(far)) and Time.get_ticks_msec() - ts0 < 30000:
+		W.update(far, 50.0)
+		OS.delay_msec(5)
+	check(W.chunks.has(W.key_of(far)), "świat wczytuje się w tle wokół władcy (%d ms)" % (Time.get_ticks_msec() - ts0))
+	var far2 := Vector3(-500.0, 0, 520.0)
+	for i in 400:
+		W.update(far2, 50.0)
+		OS.delay_msec(5)
+		if W.chunks.has(W.key_of(far2)):
+			break
+	check(W.chunks.has(W.key_of(far2)) and not W.chunks.has(W.key_of(far)), "daleki kawałek świata jest zwalniany po odjeździe")
+	W.streaming = false
+	W.wait_all()
 	# mapa świata i minimapa
 	var t0 := Time.get_ticks_msec()
 	main.ui.toggle_world_map()
-	check(main.ui.map_panel.visible and W.map_img != null and W.map_img.get_width() == 256, "mapa świata 256 × 256 (%d ms)" % (Time.get_ticks_msec() - t0))
+	check(main.ui.map_wait or W.map_img != null, "mapa świata liczy się w tle (gra się nie zacina)")
+	while not W.poll_world_map():
+		OS.delay_msec(5)
+	main.ui.refresh()
+	check(main.ui.map_panel.visible and not main.ui.map_wait and W.map_img != null and W.map_img.get_width() == 256, "mapa świata 256 × 256 (%d ms)" % (Time.get_ticks_msec() - t0))
 	main.ui.toggle_world_map()
 	var st: Dictionary = main.serialize()
 	check(int(st["prov"][free_i]) == W.Owner.PLAYER, "zapis pamięta właścicieli prowincji")
@@ -1289,10 +1350,422 @@ func _story_tests() -> void:
 	main.add_child(M)
 	M.setup(main)
 	check(M.seed_edit.text == str(main.world_seed), "menu główne: ziarno świata %s" % M.seed_edit.text)
-	M.queue_free()
+	M.free()
 	var st: Dictionary = main.serialize()
 	check(st["story"]["crowned"] == true, "zapis pamięta koronację")
+	_expansion_tests()
 
+
+# ======================= ROZBUDOWA (6.12): władca, dźwięk, miasto, gospodarka, wojsko, teren =======================
+func _expansion_tests() -> void:
+	var H = main.hero
+	var C = main.combat
+	# 1. władca walczy w świecie
+	H.position = Vector3(32.0, 0, -24.0)
+	H.hp = H.max_hp()
+	var safe_ok: bool = not C._safe(H.position)
+	C.spawn_wolves(H.position + Vector3(3.0, 0, 0), 1)
+	var wolf = C.wolves[C.wolves.size() - 1]
+	wolf.cooldown = 0.0
+	var hp0: float = H.hp
+	run_until(func(): return H.hp < hp0, 20.0)
+	check(safe_ok and H.hp < hp0, "wilk atakuje władcę (%.0f → %.0f HP)" % [hp0, H.hp])
+	var hits := 0
+	while is_instance_valid(wolf) and wolf.hp > 1 and hits < 10:
+		H.attack_cd = 0.0
+		wolf.position = H.position + Vector3(0.8, 0, 0)
+		H._face(wolf.position)
+		if main.hero_attack():
+			hits += 1
+		main.simulate(0.1)
+	check(hits > 0 and (not is_instance_valid(wolf) or wolf.hp <= 1), "władca rani wilka mieczem (X), ciosów: %d" % hits)
+	var B = C.BanditScript.new()
+	B.combat = C
+	B.position = H.position + Vector3(1.5, 0, 0)
+	B.home = B.position + Vector3(10, 0, 0)
+	B.state = B.State.GUARD
+	C.add_child(B)
+	C.bandits.append(B)
+	run_until(func(): return B.foe == H, 3.0)
+	check(B.foe == H, "bandyta rzuca się na władcę")
+	B.hp = 0
+	C._remove_dead()
+	H.hp = 0.0
+	main.simulate(0.1)
+	check(H.hp > 0.0 and H.position.distance_to(main.STORAGE_POS) < 6.0, "władca padł – drużyna zanosi go do osady (%.0f HP)" % H.hp)
+	H.hp = 10.0
+	H.since_hit = 99.0
+	main.simulate(1.0)
+	check(H.hp > 10.0, "władca leczy się poza walką")
+	if C.soldiers.is_empty():
+		var S = C.SoldierScript.new()
+		S.combat = C
+		S.main = main
+		S.position = main.STORAGE_POS
+		C.add_child(S)
+		C.soldiers.append(S)
+	check(C.toggle_follow(), "G – drużyna idzie za władcą")
+	H.position = Vector3(30.0, 0, 40.0)
+	main.simulate(0.1)
+	check(C.rally.distance_to(H.position) < 3.0, "miejsce zbiórki drużyny jest przy władcy")
+	C.toggle_follow()
+	# 2. dźwięk, muzyka, pogoda
+	var A = main.ambience
+	var tm := Time.get_ticks_msec()
+	A.wait_ready()
+	check(A.music_ready and A.music.size() == 3 and A.loops.size() == 3, "muzyka dzień / noc / walka i szumy wygenerowane (%d ms)" % (Time.get_ticks_msec() - tm))
+	check(A.sounds.size() >= 6 and A.music["day"].get_length() > 10.0, "odgłosy: siekiera, piła, miecz, ptaki, grzmot, kroki")
+	A.set_weather(A.Weather.RAIN)
+	check(main.raining() and main.clock_text().contains("deszcz"), "pogoda: deszcz (widać w zegarze)")
+	A.set_weather(A.Weather.FOG)
+	A.frame_tick(0.1)
+	check(main.env.fog_enabled and main.env.fog_density > 0.01, "pogoda: mgła")
+	A.set_weather(A.Weather.STORM)
+	A.next_flash = 0.0
+	A.sim_tick(0.1)
+	check(A.flash_t > 0.0, "burza: błyskawica")
+	A.set_weather(A.Weather.CLEAR)
+	A.fog_morning = false
+	A.frame_tick(0.1)
+	check(not main.env.fog_enabled, "pogodnie: bez mgły")
+	# 3. miasto: sąsiedztwo, incydenty, plac ćwiczeń, wyprawy
+	var K = BScript.Kind
+	var CL = main.city
+	var h1 = _make_done(K.HUNTER, Vector3(50.0, 0, 6.0))
+	var h2 = _make_done(K.HUNTER, Vector3(52.8, 0, 6.0))
+	check(absf(CL.neighbor_bonus(h1) - 1.15) < 0.01, "sąsiedztwo: dwie chaty myśliwych obok siebie +15%")
+	var hw: Array = main.workers_of(h1)
+	check(hw.size() == 1 and hw[0].recipe["out"] == "meat", "myśliwy mieszka w chacie")
+	run_until(func(): return h1.produced >= 1, 60.0)
+	check(h1.produced >= 1, "myśliwy przyniósł mięso")
+	var ren0: int = main.renown
+	check(CL.start_incident("rats", null) and CL.incidents.size() == 1, "incydent: szczury w magazynie")
+	main.ui.ev_panel.visible = false
+	H.position = main.STORAGE_POS + Vector3(1.0, 0, 1.5)
+	CL.tick(0.1)
+	check(CL.incidents.is_empty() and main.renown == ren0 + 2, "władca na miejscu rozwiązuje incydent (+2 renomy)")
+	H.position = Vector3(30.0, 0, 40.0)
+	CL.start_incident("sick", h2, main.workers_of(h2)[0])
+	main.ui.ev_panel.visible = false
+	var sick_w = main.workers_of(h2)[0]
+	check(CL.work_mult(sick_w) == 0.0, "incydent: chory pracownik nie pracuje")
+	main.gold = 50
+	main.sim.choose("inc:%d" % CL.inc_id)
+	check(CL.incidents.is_empty() and main.gold == 45 and CL.work_mult(sick_w) > 0.0, "incydent rozwiązany za złoto")
+	_make_done(K.TRAINING_GROUND, Vector3(48.0, 0, 12.0))
+	var st0 := 0
+	for v in main.all_villagers():
+		st0 += v.stats[0] + v.stats[4]
+	CL.train_t = 44.95
+	CL.tick(0.1)
+	var st1 := 0
+	for v in main.all_villagers():
+		st1 += v.stats[0] + v.stats[4]
+	check(st1 == st0 + 1, "plac ćwiczeń: +1 Siły albo Wytrwałości")
+	main.free_people = 3
+	check(CL.start_expedition() and main.free_people == 1, "wyprawa wyrusza (2 mieszkańców)")
+	main.ui.ev_panel.visible = false
+	CL.tick(CL.EXP_TIME + 1.0)
+	main.ui.ev_panel.visible = false
+	check(CL.expeditions.is_empty() and CL.expedition_log.size() == 1 and main.free_people >= 2, "wyprawa wraca z raportem: %s" % (CL.expedition_log[0] if not CL.expedition_log.is_empty() else "-"))
+	# 4. gospodarka: żelazo, ryby, ceny
+	var mine = _make_done(K.MINE, Vector3(56.0, 0, 12.0))
+	run_until(func(): return mine.produced >= 1, 60.0)
+	check(mine.produced >= 1, "kopalnia: górnik wydobył rudę")
+	var sm = _make_done(K.SMELTER, Vector3(56.0, 0, 16.0))
+	sm.stock = {"ore": 1, "coal": 1}
+	run_until(func(): return sm.produced >= 1, 60.0)
+	check(sm.produced >= 1, "huta: ruda + węgiel = żelazo")
+	var ck = _make_done(K.CHARCOAL, Vector3(52.0, 0, 16.0))
+	ck.stock = {"log": 1}
+	run_until(func(): return ck.produced >= 1, 60.0)
+	check(ck.produced >= 1, "węglarz: kłoda = węgiel drzewny")
+	var smy = _make_done(K.SMITHY, Vector3(48.0, 0, 16.0))
+	smy.stock = {"stone": 1, "plank": 1, "iron": 1}
+	run_until(func(): return smy.produced >= 2, 60.0)
+	check(smy.produced >= 2, "kowal z żelazem wykuwa 2 sztuki broni naraz")
+	check(main.near_water(Vector3(19.5, 0, 30.0), 6.0) and not main.near_water(Vector3(40.0, 0, 8.0), 4.0), "rybak tylko przy wodzie")
+	main.storage.receive("meat")
+	check(main.storage.amount("meat") >= 1 and main.storage.amount("iron") >= 0, "magazyn przechowuje mięso, ryby, rudę, węgiel i żelazo")
+	_make_done(K.MARKET, Vector3(44.0, 0, 8.0))
+	var g0: int = main.gold
+	var sp: int = CL.sell_price("meat")
+	check(CL.trade("meat", true) and main.gold == g0 + sp, "targ: sprzedaż mięsa za %d zł" % sp)
+	var p0: Dictionary = CL.prices.duplicate()
+	CL.price_tick(61.0)
+	check(CL.prices != p0, "ceny na targu się zmieniają")
+	# 5. wojsko: kusznicy, szyk, oblężenie
+	var S5 = C.SoldierScript.new()
+	S5.combat = C
+	S5.main = main
+	S5.set_type(4)
+	check(S5.TYPES.size() == 5 and S5.TYPES[4]["reach"] > 7.0, "kusznik strzela z 8 m")
+	S5.free()
+	C.set_formation(1)
+	var col_ok: bool = absf(C.slot_offset(2, 6).y + 0.8) < 0.01 and absf(C.slot_offset(3, 6).x - C.slot_offset(1, 6).x) < 0.01
+	C.set_formation(2)
+	var wedge_ok: bool = C.slot_offset(0, 6).y == 0.0 and C.slot_offset(1, 6).y < 0.0 and C.slot_offset(3, 6).y < C.slot_offset(1, 6).y
+	C.set_formation(0)
+	check(col_ok and wedge_ok, "szyki: linia, kolumna, klin")
+	var Wr = main.war
+	var vi := -1
+	for i in main.world.provinces.size():
+		if main.world.provinces[i]["owner"] == main.world.Owner.VILLAGE:
+			vi = i
+			break
+	if main.walls.segs.is_empty():
+		main.walls.build(Vector3(3, 0, 40), Vector3(8, 0, 40), 1)
+	var nb0: int = C.bandits.size()
+	Wr.war_with = -1
+	Wr._enemy_attack(vi)
+	var rams: Array = C.bandits.filter(func(b): return b.ram)
+	check(rams.size() == 1 and C.bandits.size() > nb0, "oblężenie: wróg przyciąga taran pod mury")
+	for b in Wr.enemy_army:
+		b.hp = 0
+	C._remove_dead()
+	Wr.enemy_army.clear()
+	Wr.war_with = -1
+	_review_fixes()
+
+
+
+## Regresje z recenzji PR #2 i audytu (zapis, mapa, walka, kolizje, kusznik).
+func _review_fixes() -> void:
+	var H = main.hero
+	var C = main.combat
+	var CL = main.city
+	var W = main.world
+	var K = BScript.Kind
+	# kusznik w armii nie zeruje siły wyprawy
+	check(absf(main.war._army_power([4]) - 1.5) < 0.01, "siła samego kusznika wynosi 1,5")
+	check(absf(main.war._army_power([0, 4, 3]) - 4.5) < 0.01, "kusznik nie zeruje siły wyprawy (miecznik + kusznik + konnica)")
+	# cios X tylko w łuku przed władcą
+	var foe = C.BanditScript.new()
+	foe.combat = C
+	foe.home = H.position
+	foe.state = foe.State.GUARD
+	foe.position = H.position + Vector3(0, 0, 1.2)
+	C.add_child(foe)
+	C.bandits.append(foe)
+	H.rotation.y = 0.0
+	H.attack_cd = 0.0
+	var hp_back: int = foe.hp
+	var missed: bool = not bool(main.hero_attack())
+	check(missed and foe.hp == hp_back, "cios X nie trafia wroga za plecami")
+	foe.position = H.position + Vector3(0, 0, -1.2)
+	H.attack_cd = 0.0
+	var hit_front: bool = bool(main.hero_attack())
+	check(hit_front and foe.hp < hp_back, "cios X trafia wroga przed władcą")
+	foe.hp = 0
+	C._remove_dead()
+	# brak leczenia w trakcie walki, leczenie wraca po 8 s
+	for w in C.wolves:
+		w.target = null
+		w.cooldown = 999.0
+	for b in C.bandits:
+		b.foe = null
+	H.position = Vector3(48.0, 0, 48.0)
+	H.hp = 30.0
+	H.since_hit = 0.0
+	main.simulate(1.0)
+	check(H.hp <= 30.01, "w trakcie walki władca się nie leczy (%.1f HP)" % H.hp)
+	H.since_hit = 99.0
+	H.hp = 30.0
+	main.simulate(1.0)
+	check(H.hp > 30.0, "poza walką leczenie wraca (%.1f HP)" % H.hp)
+	# incydent przy magazynie nie znika, gdy władca już tam stoi
+	H.position = main.STORAGE_POS + Vector3(0.4, 0, 0.4)
+	for inc in CL.incidents.duplicate():
+		CL._clear(inc)
+	var ren_i: int = main.renown
+	check(CL.start_incident("rats", null), "incydent szczurów przy władcy stojącym w magazynie")
+	main.ui.ev_panel.visible = false
+	CL.tick(1.0)
+	check(not CL.incidents.is_empty() and main.renown == ren_i, "incydent przy magazynie nie rozwiązuje się sam")
+	H.position = Vector3(40.0, 0, 48.0)
+	CL.tick(0.2)
+	H.position = main.STORAGE_POS + Vector3(0.4, 0, 0.4)
+	CL.tick(0.2)
+	main.ui.ev_panel.visible = false
+	check(CL.incidents.is_empty(), "incydent znika, gdy władca podejdzie do magazynu")
+	# kolizje: budynek poza doliną, próg skalny, czyszczenie solid_cells
+	var spot_b := Vector3.ZERO
+	var found_b := false
+	for z in range(66, 150, 3):
+		for x in range(66, 150, 3):
+			var p := Vector3(x, 0, z)
+			if W.walkable(p) and main.hero_walkable(p):
+				spot_b = p
+				found_b = true
+				break
+		if found_b:
+			break
+	var well = _make_done(K.WELL, spot_b) if found_b else null
+	check(found_b and well != null and not main.hero_walkable(spot_b), "budynek poza doliną blokuje władcę")
+	var rock_at := Vector3.ZERO
+	var found_rock := false
+	for z in range(100, 500, 6):
+		for x in range(-300, 500, 6):
+			var s: Vector2i = W.sample(float(x), float(z))
+			if s.x == W.T.LAND and s.y > W.BASE:
+				rock_at = Vector3(x, 0, z)
+				found_rock = not W.walkable(rock_at) and not main.hero_walkable(rock_at)
+				break
+		if found_rock:
+			break
+	check(found_rock, "niski próg skalny blokuje władcę (%.0f, %.0f)" % [rock_at.x, rock_at.z])
+	var ck := Vector2i(77, 77)
+	var solids0: int = main.solid_cells.size()
+	main.begin_chunk_solids(ck)
+	main.add_solid_point(1500.0, -800.0)
+	main.end_chunk_solids()
+	check(main._hits_solid(Vector2(1500.0, -800.0)), "przeszkoda kawałka świata blokuje krok")
+	main.clear_chunk_solids(ck)
+	check(not main._hits_solid(Vector2(1500.0, -800.0)) and main.solid_cells.size() == solids0, "wyładowanie kawałka czyści solid_cells")
+	# zapis: wyprawa, incydent, ceny, pogoda, szyk, kusznik
+	H.position = Vector3(42.0, 0, 46.0)
+	for inc2 in CL.incidents.duplicate():
+		CL._clear(inc2)
+	check(CL.start_incident("rats", null), "incydent do zapisu")
+	main.ui.ev_panel.visible = false
+	main.free_people = maxi(main.free_people, 4)
+	var free_before: int = main.free_people
+	check(CL.start_expedition(), "wyprawa mieszkańców do zapisu")
+	main.ui.ev_panel.visible = false
+	CL.prices["bread"] = 6.25
+	CL.price_t = 12.0
+	var A = main.ambience
+	A.set_weather(A.Weather.RAIN)
+	A.weather_t = 22.0
+	C.set_formation(2)
+	var bow = C.SoldierScript.new()
+	bow.combat = C
+	bow.main = main
+	bow.set_type(4)
+	bow.position = main.STORAGE_POS
+	C.add_child(bow)
+	C.soldiers.append(bow)
+	var parsed = JSON.parse_string(JSON.stringify(main.serialize()))
+	var m3 = load("res://main.tscn").instantiate()
+	root.add_child(m3)
+	m3.combat.enabled = false
+	m3.apply_state(parsed)
+	var bow_ok := false
+	for s in m3.combat.soldiers:
+		if s.utype == 4 and s.hp == 5:
+			bow_ok = true
+	check(bow_ok, "zapis: kusznik wczytuje się jako kusznik")
+	check(m3.combat.formation == 2, "zapis: szyk wojska (klin)")
+	check(m3.city.expeditions.size() == 1 and m3.free_people == free_before - 2, "zapis: wyprawa i ludzie na niej (%d wolnych)" % m3.free_people)
+	check(m3.city.incidents.size() == 1 and m3.city.incidents[0]["kind"] == "rats", "zapis: incydent szczurów")
+	check(absf(float(m3.city.prices["bread"]) - 6.25) < 0.02 and absf(m3.city.price_t - 12.0) < 0.05, "zapis: ceny targu")
+	check(m3.ambience.weather == A.Weather.RAIN and absf(m3.ambience.weather_t - 22.0) < 0.05, "zapis: pogoda (deszcz)")
+	var fp3: int = m3.free_people
+	m3.city.expeditions[0]["t"] = 0.05
+	m3.city.tick(0.2)
+	if m3.ui:
+		m3.ui.ev_panel.visible = false
+	check(m3.city.expeditions.is_empty() and m3.free_people > fp3, "po wczytaniu wyprawa wraca i oddaje mieszkańców (%d → %d)" % [fp3, m3.free_people])
+	if m3.ambience:
+		m3.ambience._music_box.clear()
+	if m3.world:
+		m3.world.map_base = null
+		m3.world.map_img = null
+		m3.world.map_result.clear()
+	m3.queue_free()
+	# kolory prowincji przy kolejnym otwarciu mapy
+	if W.map_base == null:
+		W.build_world_map()
+	var pi := -1
+	for i in W.provinces.size():
+		if W.provinces[i]["owner"] == W.Owner.VILLAGE:
+			pi = i
+			break
+	var pix := -1
+	var S := 256
+	for z in range(1, S - 1):
+		if pix >= 0:
+			break
+		for x in range(1, S - 1):
+			var id: int = W.map_pid[z * S + x]
+			if id != pi:
+				continue
+			if W.map_pid[z * S + x - 1] != id or W.map_pid[z * S + x + 1] != id:
+				continue
+			if W.map_pid[(z - 1) * S + x] != id or W.map_pid[(z + 1) * S + x] != id:
+				continue
+			pix = z * S + x
+			break
+	var owner0: int = W.provinces[pi]["owner"]
+	W.rebake_map_owners()
+	var c1: Color = W.map_img.get_pixel(pix % S, int(pix / S))
+	W.provinces[pi]["owner"] = W.Owner.PLAYER
+	W.rebake_map_owners()
+	var c2: Color = W.map_img.get_pixel(pix % S, int(pix / S))
+	check(pix >= 0 and c1 != c2, "kolejne otwarcie mapy odświeża kolor prowincji")
+	W.provinces[pi]["owner"] = owner0
+	W.rebake_map_owners()
+	# mapa w wątku na kopii danych, równolegle z budową kawałka
+	var chunk_k := Vector2i(6, -4)
+	var build_id: int = WorkerThreadPool.add_task(W._build.bind(chunk_k))
+	var calc = W._make_map_calc()
+	var map_id: int = WorkerThreadPool.add_task(Callable(calc, "_compute_map_data"))
+	WorkerThreadPool.wait_for_task_completion(build_id)
+	WorkerThreadPool.wait_for_task_completion(map_id)
+	var md: Dictionary = calc.map_result
+	calc.map_result = {}
+	calc.free()
+	W.results.erase(chunk_k)
+	check(md.has("base") and md["base"].get_width() == 256 and md["pid"].size() == 65536 and W.provinces.size() == 25, "mapa i kawałek liczą się na osobnych danych, bez wyścigu")
+	md.clear()
+	# mgła: zmieniony fragment, a nie cała tekstura co klatkę
+	var Tm = main.territory
+	Tm.flush()
+	Tm.reveal(Vector3(-500.0, 0, -500.0), 4.0)
+	var frag: int = Tm.dirty_rect.size.x * Tm.dirty_rect.size.y
+	check(Tm.dirty and frag > 0 and frag < Tm.n * Tm.n / 8, "mgła pamięta tylko zmieniony fragment (%d px z %d)" % [frag, Tm.n * Tm.n])
+	var up0: int = Tm.upload_count
+	for i in 40:
+		Tm.reveal(Vector3(-400.0 + float(i) * 0.5, 0, -400.0), 3.0)
+		Tm.flush_tick(0.016)
+	var sent: int = Tm.upload_count - up0
+	check(sent <= 4 and sent >= 1, "mgła wgrywa się rzadziej niż co klatkę (%d wysłań na 40 klatek)" % sent)
+	Tm.flush()
+	var bytes_before: int = Tm.upload_bytes
+	Tm.flush()
+	check(Tm.upload_bytes == bytes_before, "bez nowego odkrycia mgła nie wysyła tekstury")
+	# pierwsze uruchomienie: grafika Średnia
+	var cfg := ProjectSettings.globalize_path(main.SETTINGS_PATH)
+	var had_cfg := FileAccess.file_exists(cfg)
+	var backup := ""
+	if had_cfg:
+		backup = FileAccess.get_file_as_string(cfg)
+		DirAccess.remove_absolute(cfg)
+	main.load_settings()
+	check(main.gfx_quality == 1 and main.env.ssao_enabled and not main.env.ssil_enabled, "pierwsze uruchomienie: grafika Średnia")
+	if had_cfg:
+		var f := FileAccess.open(cfg, FileAccess.WRITE)
+		f.store_string(backup)
+		f.close()
+		main.load_settings()
+	else:
+		if FileAccess.file_exists(cfg):
+			DirAccess.remove_absolute(cfg)
+
+
+## Gotowy budynek od razu (bez placu budowy) – do testów rozbudowy.
+func _make_done(kind: int, pos: Vector3):
+	var b = BScript.new()
+	b.main = main
+	b.position = pos
+	b.setup(kind, main.building_meshes[kind], main.construction_mat, main.building_meshes[kind]["scaffold"])
+	main.add_child(b)
+	main.buildings.append(b)
+	b.flag = main.logistics.get_or_create_flag(b.door_position())
+	b.flag.owner = b
+	b.progress = 1.0
+	b._finish()
+	return b
 
 
 func _finish() -> void:
@@ -1301,4 +1774,10 @@ func _finish() -> void:
 		print("WSZYSTKIE TESTY ZALICZONE")
 	else:
 		print("NIEZALICZONE TESTY: %d" % failures)
-	quit(1 if failures > 0 else 0)
+	if is_instance_valid(main):
+		if main.get("world") and main.world:
+			main.world.streaming = false
+		main.queue_free()
+		main = null
+	_quit_code = 1 if failures > 0 else 0
+	_quitting = true

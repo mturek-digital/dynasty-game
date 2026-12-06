@@ -141,3 +141,22 @@ Zrzut sceny: `godot --path . -s res://tests/screenshot.gd -- <sekundy> <zoom> pl
 - Pomysły na dalej: łańcuch żelaza (kopalnia, węgiel drzewny, huta), łucznicy i inne oddziały, więcej obozów/wrogów, ruiny do odkrycia, minimapa, dźwięki i muzyka, menu główne, samouczek, eksport na Windows
 - Etap „wydanie” (menu, dźwięk, Steam) – później
 - Uwaga z testów: cały ruch idzie przez jedną drogę tartak–magazyn, więc warto budować więcej dróg (korki)
+
+## Poprawki po recenzji kodu (5.12.2026, gałąź `poprawki-z-recenzji`)
+- Menu: nowe ziarno naprawdę buduje nową mapę. Kamera: C = powrót do władcy. Władca chodzi też na pauzie.
+- Zapis: lista mieszkańców (`people`: imię, cechy, zadowolenie, budynek/droga); wczytanie z flagą `loading` nie powtarza nagród budynków (renoma, koń, kronika), granice odtwarzane przed drogami.
+- Okno: `stretch canvas_items/expand`, start zmaksymalizowany. Mapa M liczona w wątku (`request_world_map` / `poll_world_map`).
+- Wydajność BEZ zmiany wyglądu: grunt doliny w 64 kawałkach 8×8 m bez rzucania cienia, `voxel.gdshader` z `cull_back` i chmurami tylko tam, gdzie mgła.
+- Ustawienia grafiki (F1 → „Grafika”, `user://ustawienia.cfg`): Wysoka = pełny wygląd (domyślna), Średnia (bez SSIL, cień 4096, 2 strefy), Niska (bez SSAO/SSIL, cień 2048, bez MSAA, drobiazgi bez cienia). F3 = licznik FPS.
+- Testy: 303 (zapis tej samej załogi, grafika, wczytywanie świata w tle, kolizje władcy).
+- Kolizje władcy: siatka 20 cm `solid_cells` w main.gd (dekoracje doliny > 20 cm z `WorldGen.solid_decor` bez sitowia i mostu, ogniska, namiot, domy wiosek, palisady i szałasy obozów, pnie drzew świata) + na żywo drzewa i skały doliny; promień władcy `HERO_R` 0,25 m.
+- Północ za doliną (5.12 wieczór): zwykły teren z łąkami, zagajnikami i lasami (gęstość drzew z `n_forest`: las 0,75 / zagajnik 0,30 / łąka 0,12 / 0,05), więcej kępek i kwiatów w kawałkach świata (900 prób), strumień ma źródło w dolinie – na północ od doliny nie ma rzeki.
+
+## Rozbudowa „wszystko naraz” (5/6.12.2026)
+- Władca w świecie: X = cios mieczem (`main.hero_attack`), wilki i bandyci atakują władcę (`combat.hero_target`, `wolf_bite_hero`, `hero.hurt`), leczenie poza walką (`hero.combat_tick`), upadek → osada, −20% złota (`_hero_down`), G = drużyna za władcą (`combat.toggle_follow`).
+- `scripts/ambience.gd`: muzyka generowana w wątku (dzień – lutnia i flet, noc – akordy, walka – bębny), odgłosy (siekiera, piła, miecz, ptaki, grzmot, kroki), szum wiatru/strumienia/deszczu; pogoda: pogodnie/deszcz/burza/mgła + mglisty świt; deszcz: pola ×1,3, gasi pożary. F1: Muzyka / Dźwięki (zapis w ustawieniach).
+- `scripts/city_life.gd`: sąsiedztwo (+15%/sąsiad, maks. +30%), incydenty (szczury, bójka, choroba – „!” nad budynkiem, władca na miejscu albo złoto), plac ćwiczeń (Kind 24), wyprawy (przycisk w „Miasto”), targ ze zmiennymi cenami (przycisk „Handluj” w panelu placu targowego).
+- Nowe budynki (Kind 24–29): Plac ćwiczeń, Kopalnia (ruda), Węglarz (kłoda → węgiel), Huta (ruda + węgiel → żelazo), Chata myśliwego (mięso), Chata rybaka (ryby, tylko przy wodzie – `near_water`). Kowal z żelazem: 2 sztuki broni (`Building.BONUS_IN`). Mięso i ryby liczą się jako jedzenie.
+- Wojsko: Kusznik (typ 4, 8 m, kosztuje żelazo), szyki Linia / Kolumna / Klin (`combat.set_formation`), taran przy oblężeniu osady z murami (`bandit.make_ram`).
+- Świat: krainy (`world_chunks.biome`): bagna (płytka woda T.SWAMP – brodzenie, martwe drzewa, grzybienie), wrzosowiska (fiolet), skaliste wzgórza (turnie nie do przejścia, głazy). Blisko doliny (<130 m) – łąki i lasy. Zrzut: `screenshot.gd ... kraina 0 <x> <z>`.
+- Testy: 338.

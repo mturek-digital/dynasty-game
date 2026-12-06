@@ -16,7 +16,9 @@ const HOME_C := Vector2(32, 32)
 const BASE := WorldGen.BASE
 const PROV_GRID := 5                 # 5 x 5 = 25 prowincji, ok. 410 m na bok
 
-enum T { LAND, LAKE, BEACH, MOUNTAIN, RIVER }
+enum T { LAND, LAKE, BEACH, MOUNTAIN, RIVER, SWAMP }
+enum Biome { MEADOW, SWAMP, HEATH, ROCKY }
+const BIOME_NAMES := ["łąki i lasy", "bagna", "wrzosowisko", "skaliste wzgórza"]
 enum Owner { FREE, PLAYER, VILLAGE, BANDITS }
 
 const PROV_NAMES := ["Kostkowo", "Bagienna Dolina", "Kruczy Gród", "Wilcze Wzgórza", "Złoty Bród", "Sosnowa Kraina",
@@ -36,6 +38,8 @@ var n_lake := FastNoiseLite.new()
 var n_river := FastNoiseLite.new()
 var n_warp := FastNoiseLite.new()
 var n_hill := FastNoiseLite.new()
+var n_biome := FastNoiseLite.new()
+var n_biome2 := FastNoiseLite.new()
 var n_band: FastNoiseLite
 var cave_sites: Array = []           # wejścia do jaskiń (Vector3) – za każdym wzgórze
 var chunks := {}                     # Vector2i -> Node3D
@@ -73,6 +77,12 @@ func setup(m: Node, s: int) -> void:
 	n_hill.seed = s + 7
 	n_hill.frequency = 0.011
 	n_hill.fractal_octaves = 3
+	n_biome.seed = s + 11
+	n_biome.frequency = 0.0035
+	n_biome.fractal_octaves = 2
+	n_biome2.seed = s + 12
+	n_biome2.frequency = 0.0035
+	n_biome2.fractal_octaves = 2
 	WorldGen.world_seed = s
 	n_band = WorldGen.band_noise()
 	_make_provinces()
@@ -127,10 +137,11 @@ func sample(x: float, z: float) -> Vector2i:
 	if _settled(x, z):
 		return Vector2i(T.LAND, BASE)
 	# strumień z doliny płynie dalej na południe i rośnie w rzekę
-	if z > 64.0 or z < 0.0:
-		var far := (z - 64.0) if z > 64.0 else -z
+	# (na północy strumień ma źródło w dolinie – za doliną jest zwykły teren z lasem)
+	if z > 64.0:
+		var far := z - 64.0
 		var cx := WorldGen.stream_center(int(z * 10.0)) / 10.0 + n_warp.get_noise_1d(z * 0.5) * far * 0.35
-		var w := minf(0.45 + far * (0.006 if z > 64.0 else 0.002), 3.0)
+		var w := minf(0.45 + far * 0.006, 3.0)
 		var d := absf(x - cx)
 		if d <= w:
 			return Vector2i(T.RIVER, BASE - 2)
@@ -148,7 +159,33 @@ func sample(x: float, z: float) -> Vector2i:
 			return Vector2i(T.LAKE, BASE - 3 if lk > 0.6 else BASE - 2)
 		if lk > 0.46:
 			return Vector2i(T.BEACH, BASE)
+		var bi := biome(x, z)
+		if bi == Biome.SWAMP and n_detail.get_noise_2d(x * 0.6, z * 0.6) > 0.12:
+			return Vector2i(T.SWAMP, BASE - 1)       # mętna, płytka woda – da się brodzić
+		if bi == Biome.ROCKY:
+			var rk := n_detail.get_noise_2d(x * 0.35, z * 0.35)
+			if rk > 0.22:
+				var hh := 2 + int((rk - 0.22) * 40.0)
+				if hh >= 4:
+					return Vector2i(T.MOUNTAIN, BASE + hh)    # skalna turnia – nie do przejścia
+				return Vector2i(T.LAND, BASE + hh)        # niski próg skalny
 	return Vector2i(T.LAND, BASE)
+
+
+## Kraina poza okolicą doliny: bagna, wrzosowiska, skaliste wzgórza albo zwykłe łąki z lasami.
+func biome(x: float, z: float) -> int:
+	var dh := Vector2(x, z).distance_to(HOME_C)
+	if dh < 130.0:
+		return Biome.MEADOW
+	var a := n_biome.get_noise_2d(x, z)
+	var b := n_biome2.get_noise_2d(x, z)
+	if a > 0.28:
+		return Biome.SWAMP
+	if a < -0.30:
+		return Biome.HEATH
+	if b > 0.30:
+		return Biome.ROCKY
+	return Biome.MEADOW
 
 
 ## Okolica wioski albo obozu (bez rzek i jezior).
@@ -165,22 +202,32 @@ func in_home(x: float, z: float) -> bool:
 	return HOME.has_point(Vector2(x, z))
 
 
-## Czy można tu chodzić (poza doliną): bez gór i jezior; rzeki brodem (wolniej).
+## Czy można tu chodzić (poza doliną): bez gór, jezior i progów skalnych; rzeki brodem (wolniej).
+## Niski próg (LAND powyżej równiny) też blokuje – władca zostaje na y = 0 i wszedłby w bryłę.
 func walkable(p: Vector3) -> bool:
 	if not WORLD.grow(-1.0).has_point(Vector2(p.x, p.z)):
 		return false
 	var s := sample(p.x, p.z)
-	return s.x == T.LAND or s.x == T.BEACH or s.x == T.RIVER
+	if s.y > BASE:
+		return false
+	return s.x == T.LAND or s.x == T.BEACH or s.x == T.RIVER or s.x == T.SWAMP
 
 
 func is_river(p: Vector3) -> bool:
-	return sample(p.x, p.z).x == T.RIVER
+	var t := sample(p.x, p.z).x
+	return t == T.RIVER or t == T.SWAMP     # bagno też spowalnia
 
 
 func color_for(s: Vector2i, x: float, z: float, rng: RandomNumberGenerator) -> Color:
 	match s.x:
 		T.MOUNTAIN:
 			var e := s.y - BASE
+			if e < 20 and biome(x, z) == Biome.ROCKY:
+				return WorldGen.jitter(rng, Color(0.56, 0.55, 0.52) if (int(x * 5.0) + int(z * 5.0) + e) % 4 else Color(0.48, 0.47, 0.45), 0.05)
+			if e <= 14 and biome(x, z) == Biome.HEATH and n_detail.get_noise_2d(x * 1.3, z * 1.3) > 0.05:
+				return WorldGen.jitter(rng, Color(0.56, 0.32, 0.55), 0.05)
+			if e <= 14 and biome(x, z) == Biome.SWAMP:
+				return WorldGen.jitter(rng, Color(0.34, 0.40, 0.15), 0.04)
 			if e > 62:
 				return WorldGen.jitter(rng, Color(0.93, 0.95, 0.97), 0.03)
 			if e > 28:
@@ -196,8 +243,27 @@ func color_for(s: Vector2i, x: float, z: float, rng: RandomNumberGenerator) -> C
 			return WorldGen.jitter(rng, Color(0.33, 0.52, 0.76).lerp(Color(0.52, 0.70, 0.88), wave * 0.5), 0.02)
 		T.BEACH:
 			return WorldGen.jitter(rng, Color(0.84, 0.77, 0.56), 0.04)
+		T.SWAMP:
+			if rng.randf() < 0.06:
+				return Color(0.30, 0.50, 0.18)          # liście grzybieni
+			return WorldGen.jitter(rng, Color(0.20, 0.31, 0.27).lerp(Color(0.28, 0.40, 0.33), rng.randf() * 0.5), 0.02)
 	var n := n_detail.get_noise_2d(x * 0.4, z * 0.4)
 	var c := WorldGen.jitter(rng, Color(0.44, 0.55, 0.12), 0.03).lerp(Color(0.52, 0.62, 0.17), smoothstep(-0.1, 0.35, n) * 0.85)
+	match biome(x, z):
+		Biome.SWAMP:
+			c = WorldGen.jitter(rng, Color(0.30, 0.37, 0.12), 0.03).lerp(Color(0.38, 0.40, 0.18), smoothstep(-0.2, 0.3, n) * 0.8)
+		Biome.HEATH:
+			var hn := n_detail.get_noise_2d(x * 1.3, z * 1.3)
+			if hn > 0.05:
+				c = WorldGen.jitter(rng, Color(0.56, 0.32, 0.55), 0.05).lerp(Color(0.68, 0.42, 0.62), rng.randf() * 0.4)
+			else:
+				c = WorldGen.jitter(rng, Color(0.46, 0.48, 0.20), 0.04)
+		Biome.ROCKY:
+			var rn := n_detail.get_noise_2d(x * 0.35, z * 0.35)
+			if s.y > BASE or rn > 0.15:
+				c = WorldGen.jitter(rng, Color(0.52, 0.51, 0.48), 0.06)
+			else:
+				c = WorldGen.jitter(rng, Color(0.42, 0.48, 0.24), 0.04)
 	if n_forest.get_noise_2d(x, z) > 0.22:
 		c = c.darkened(0.12)
 	return c
@@ -263,21 +329,73 @@ func _build(k: Vector2i) -> void:
 						md.quad(Vector3(xi * CELL, nh, zi * CELL), VB.FACE_CORNERS[fi], Vector3(dir), c.darkened(0.12), Vector3(CELL, h - nh, CELL))
 	# kępki, kamyki i kwiaty jako pojedyncze kostki
 	var decor := {}
-	for t in 260:
+	var boulders := PackedVector2Array()
+	for t in 900:
 		var xi := rng.randi_range(0, N - 1)
 		var zi := rng.randi_range(0, N - 1)
 		var i := zi * N + xi
-		if skip[i] == 1 or types[(zi + 1) * M + xi + 1] != T.LAND:
+		var ty: int = types[(zi + 1) * M + xi + 1]
+		if skip[i] == 1 or (ty != T.LAND and ty != T.SWAMP):
+			continue
+		if ty == T.SWAMP and t % 3 != 0:
 			continue
 		var cx := xi * CELL + rng.randi_range(0, 1)
 		var cz := zi * CELL + rng.randi_range(0, 1)
-		if t < 40:
-			decor[Vector3i(cx, BASE, cz)] = WorldGen.jitter(rng, Color(0.25, 0.5, 0.18), 0.03)
-			decor[Vector3i(cx, BASE + 1, cz)] = [Color(0.95, 0.85, 0.2), Color(0.96, 0.96, 0.96), Color(0.65, 0.45, 0.85), Color(0.9, 0.35, 0.3)][t % 4]
-		elif t < 70:
-			decor[Vector3i(cx, BASE, cz)] = WorldGen.jitter(rng, Color(0.55, 0.55, 0.53), 0.06)
+		var top := hts[(zi + 1) * M + xi + 1]
+		var wx := o.x + (xi + 0.5) * CELL * 0.1
+		var wz := o.y + (zi + 0.5) * CELL * 0.1
+		var bio := biome(wx, wz)
+		if bio == Biome.HEATH and t % 2 == 0:
+			# kępki wrzosu
+			var hc := WorldGen.jitter(rng, Color(0.62, 0.34, 0.58), 0.05)
+			decor[Vector3i(cx, top, cz)] = hc
+			decor[Vector3i(cx + 1, top, cz)] = hc.darkened(0.1)
+			if t % 4 == 0:
+				decor[Vector3i(cx, top + 1, cz)] = hc.lightened(0.1)
+			continue
+		if bio == Biome.SWAMP and t % 3 == 0:
+			# sitowie i pałki
+			for y in 3 + t % 3:
+				decor[Vector3i(cx, top + y, cz)] = WorldGen.jitter(rng, Color(0.36, 0.45, 0.16), 0.04)
+			if t % 2 == 0:
+				decor[Vector3i(cx, top + 3 + t % 3, cz)] = Color(0.38, 0.24, 0.12)
+			continue
+		if bio == Biome.ROCKY and t % 25 == 0:
+			# głazy: zaokrąglone bryły 4–7 kostek, 3–7 wysokości
+			var br := 2 + t % 2
+			var bh := 3 + rng.randi_range(0, 4)
+			for gx in range(-br, br + 1):
+				for gz in range(-br, br + 1):
+					var dd := Vector2(gx, gz).length() / (br + 0.5)
+					if dd > 1.0:
+						continue
+					for y in int(bh * (1.0 - dd * dd * 0.6)):
+						decor[Vector3i(cx + gx, top + y, cz + gz)] = WorldGen.jitter(rng, Color(0.56, 0.55, 0.53) if y < bh - 1 else Color(0.50, 0.56, 0.30), 0.06)
+			boulders.append(Vector2(o.x + (cx + 0.5) * 0.1, o.y + (cz + 0.5) * 0.1))
+			continue
+		if bio == Biome.SWAMP and t % 40 == 1 and ty == T.LAND:
+			# martwe drzewo: goły pień z gałęziami
+			var th := 14 + rng.randi_range(0, 8)
+			for y in th:
+				decor[Vector3i(cx, top + y, cz)] = WorldGen.jitter(rng, Color(0.36, 0.30, 0.24), 0.04)
+			for kb in 3:
+				var by := th - 3 - kb * 3
+				var dx := 1 if kb % 2 == 0 else -1
+				for q in 3:
+					decor[Vector3i(cx + dx * (q + 1), top + by + q, cz)] = Color(0.34, 0.28, 0.22)
+			boulders.append(Vector2(o.x + (cx + 0.5) * 0.1, o.y + (cz + 0.5) * 0.1))
+			continue
+		if t < 120:
+			decor[Vector3i(cx, top, cz)] = WorldGen.jitter(rng, Color(0.25, 0.5, 0.18), 0.03)
+			decor[Vector3i(cx, top + 1, cz)] = [Color(0.95, 0.85, 0.2), Color(0.96, 0.96, 0.96), Color(0.65, 0.45, 0.85), Color(0.9, 0.35, 0.3)][t % 4]
+		elif t < 190:
+			decor[Vector3i(cx, top, cz)] = WorldGen.jitter(rng, Color(0.55, 0.55, 0.53), 0.06)
 		else:
-			decor[Vector3i(cx, BASE, cz)] = WorldGen.jitter(rng, Color(0.28, 0.40, 0.09), 0.04)
+			# kępki trawy, część wyższa (2 kostki)
+			var gc := WorldGen.jitter(rng, Color(0.28, 0.40, 0.09), 0.04)
+			decor[Vector3i(cx, top, cz)] = gc
+			if t % 3 == 0:
+				decor[Vector3i(cx, top + 1, cz)] = gc.lightened(0.08)
 	# drzewa: lasy z szumu, świerki bliżej gór
 	var trees: Array = []
 	var step := 2.6
@@ -288,10 +406,18 @@ func _build(k: Vector2i) -> void:
 			var x := o.x + gx + rng.randf_range(0.2, step - 0.2)
 			var z := o.y + gz + rng.randf_range(0.2, step - 0.2)
 			gx += step
-			if in_home(x, z) or Vector2(x, z).distance_to(HOME_C) < 40.0:
+			if in_home(x, z):
 				continue
+			# las tam, gdzie szum lasu jest wysoki; poza nim zagajniki i pojedyncze drzewa na łąkach
 			var fv := n_forest.get_noise_2d(x, z)
-			var dens := 0.75 if fv > 0.22 else (0.04 if fv > -0.1 else 0.0)
+			var dens := 0.75 if fv > 0.22 else (0.30 if fv > 0.05 else (0.12 if fv > -0.15 else 0.05))
+			match biome(x, z):
+				Biome.SWAMP:
+					dens *= 0.35
+				Biome.HEATH:
+					dens *= 0.12
+				Biome.ROCKY:
+					dens *= 0.25
 			if rng.randf() > dens:
 				continue
 			var s := sample(x, z)
@@ -307,7 +433,7 @@ func _build(k: Vector2i) -> void:
 			var i := (tz * 10 + 5) * N + tx * 10 + 5
 			thumb.set_pixel(tx, tz, cols[i])
 	mutex.lock()
-	results[k] = {"verts": md.verts, "norms": md.norms, "cols": md.cols, "idx": md.idx, "decor": decor, "trees": trees, "thumb": thumb}
+	results[k] = {"verts": md.verts, "norms": md.norms, "cols": md.cols, "idx": md.idx, "decor": decor, "trees": trees, "thumb": thumb, "boulders": boulders}
 	mutex.unlock()
 
 
@@ -343,7 +469,14 @@ func _attach(k: Vector2i, r: Dictionary) -> void:
 		node.add_child(dm)
 	# drzewa: jeden MultiMesh na odmianę
 	var groups := {}
+	if main:
+		main.begin_chunk_solids(k)
+		for bp in r.get("boulders", PackedVector2Array()):
+			main.add_solid_point(bp.x, bp.y)   # głazy blokują władcę
 	for t in r["trees"]:
+		var tp: Vector3 = t[0]
+		if main:
+			main.add_solid_point(o.x + tp.x, o.y + tp.z)   # pień drzewa = przeszkoda dla władcy
 		var kind: int = t[1]
 		var lst: Array = oak_meshes if kind == 0 else pine_meshes
 		var vi := int(absf(t[2]) * 100.0) % lst.size()
@@ -369,6 +502,8 @@ func _attach(k: Vector2i, r: Dictionary) -> void:
 	chunks[k] = node
 	thumbs[k] = r["thumb"]
 	_spawn_settlements(k)
+	if main:
+		main.end_chunk_solids()
 
 
 func _wanted(center: Vector3, radius: float) -> Array:
@@ -432,6 +567,8 @@ func update(center: Vector3, radius: float) -> void:
 	for k in chunks.keys():
 		var cc := _chunk_origin(k) + Vector2(CHUNK, CHUNK) * 0.5
 		if cc.distance_to(Vector2(center.x, center.z)) > radius + CHUNK * 1.5:
+			if main:
+				main.clear_chunk_solids(k)
 			chunks[k].queue_free()
 			chunks.erase(k)
 			for pi in village_nodes.keys():
@@ -580,6 +717,7 @@ func _make_village(i: int) -> Node3D:
 		var b := Node3D.new()
 		b.position = pos
 		b.rotation.y = atan2(-pos.x, -pos.z) + PI if pos != Vector3.ZERO else 0.0
+		main.add_rect_obstacle(root.transform * b.transform, bm["info"]["size"])
 		var mi := MeshInstance3D.new()
 		mi.mesh = body
 		b.add_child(mi)
@@ -617,17 +755,23 @@ func _make_camp(i: int) -> Node3D:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value + i * 77
 	var pal := MeshInstance3D.new()
-	pal.mesh = VB.build_mesh(BuildingsGen.palisade(rng, 60.0))
+	var pvox: Dictionary = BuildingsGen.palisade(rng, 60.0)
+	pal.mesh = VB.build_mesh(pvox)
 	root.add_child(pal)
+	main.add_voxel_obstacles(pvox, root.transform)
 	for j in 2:
 		var hut := MeshInstance3D.new()
-		hut.mesh = VB.build_mesh(BuildingsGen.bandit_hut(rng))
+		var hvox: Dictionary = BuildingsGen.bandit_hut(rng)
+		hut.mesh = VB.build_mesh(hvox)
 		hut.position = Vector3(-2.5 + j * 5.0, 0, -2.0)
 		root.add_child(hut)
+		main.add_voxel_obstacles(hvox, root.transform * hut.transform)
 	var fire := MeshInstance3D.new()
-	fire.mesh = VB.build_mesh(BuildingsGen.campfire_voxels(rng, false))
+	var fvox: Dictionary = BuildingsGen.campfire_voxels(rng, false)
+	fire.mesh = VB.build_mesh(fvox)
 	fire.position = Vector3(0, 0, 2.0)
 	root.add_child(fire)
+	main.add_voxel_obstacles(fvox, root.transform * fire.transform, 1)
 	var fl := MeshInstance3D.new()
 	fl.mesh = VB.build_mesh(BuildingsGen.campfire_flames(), VB.glow_material())
 	fl.position = fire.position
@@ -648,10 +792,125 @@ func _make_camp(i: int) -> Node3D:
 
 # ======================= MAPA ŚWIATA =======================
 
-## Mapa świata 256 x 256 (8 m / piksel): teren + kolory prowincji + granice.
+## Mapa świata 256 x 256 (8 m / piksel). Teren liczy się raz, na kopii szumu i prowincji
+## (osobny węzeł, nie ten świat) – wątek mapy nie wchodzi w ten sam skrypt co budowa kawałków.
+## Kolory właścicieli nakładamy od nowa przy każdym otwarciu mapy.
+var map_task := -1
+var map_calc: Node = null
+var map_base: Image = null
+var map_pid := PackedInt32Array()
+
+
+## Kopia danych terenu do wątku mapy. Nie dzieli FastNoiseLite ani słownika prowincji ze światem.
+func _make_map_calc() -> Node:
+	var calc = get_script().new()
+	calc.seed_value = seed_value
+	calc.n_mount = n_mount.duplicate()
+	calc.n_detail = n_detail.duplicate()
+	calc.n_forest = n_forest.duplicate()
+	calc.n_lake = n_lake.duplicate()
+	calc.n_river = n_river.duplicate()
+	calc.n_warp = n_warp.duplicate()
+	calc.n_hill = n_hill.duplicate()
+	calc.n_biome = n_biome.duplicate()
+	calc.n_biome2 = n_biome2.duplicate()
+	calc.cave_sites = cave_sites.duplicate()
+	var prov := []
+	for p in provinces:
+		prov.append({
+			"seed": p["seed"], "anchor": p["anchor"], "settled": p.get("settled", false),
+			"owner": int(p.get("owner", 0)), "color": p.get("color", Color(0.6, 0.6, 0.6)),
+		})
+	calc.provinces = prov
+	return calc
+
+
+## Mapę świata liczymy w tle (wątek), żeby klawisz M nie zamrażał gry.
+func request_world_map() -> void:
+	if map_task != -1 or map_base != null:
+		return
+	map_calc = _make_map_calc()
+	map_task = WorkerThreadPool.add_task(Callable(map_calc, "_compute_map_data"))
+
+
+## true, gdy teren mapy jest gotowy (kolory właścicieli i tak odświeża rebake).
+func poll_world_map() -> bool:
+	if map_task != -1 and WorkerThreadPool.is_task_completed(map_task):
+		WorkerThreadPool.wait_for_task_completion(map_task)
+		map_task = -1
+		var d: Dictionary = map_calc.map_result if map_calc else {}
+		map_base = d.get("base", null)
+		map_pid = d.get("pid", PackedInt32Array())
+		rebake_map_owners()
+		if is_instance_valid(map_calc):
+			map_calc.map_result.clear()
+			map_calc.free()
+		map_calc = null
+	return map_base != null and map_task == -1
+
+
 func build_world_map() -> Image:
+	if map_base != null:
+		return rebake_map_owners()
+	if map_task != -1:
+		while not poll_world_map():
+			OS.delay_msec(1)
+		return map_img
+	var calc := _make_map_calc()
+	var d: Dictionary = calc._compute_map_body()
+	calc.free()
+	map_base = d["base"]
+	map_pid = d["pid"]
+	return rebake_map_owners()
+
+
+## Nakłada aktualnych właścicieli prowincji na gotowy teren mapy (wątek główny).
+func rebake_map_owners() -> Image:
+	if map_base == null:
+		return map_img
+	var img := map_base.duplicate() as Image
+	var S: int = img.get_width()
+	for z in S:
+		for x in S:
+			var pi: int = map_pid[z * S + x]
+			var c: Color = img.get_pixel(x, z)
+			var o: int = provinces[pi]["owner"]
+			if o == Owner.PLAYER:
+				c = c.lerp(Color(0.95, 0.80, 0.30), 0.25)
+			elif o == Owner.VILLAGE:
+				c = c.lerp(provinces[pi]["color"], 0.22)
+			elif o == Owner.BANDITS:
+				c = c.lerp(Color(0.15, 0.10, 0.08), 0.30)
+			img.set_pixel(x, z, c)
+	for z in range(1, S):
+		for x in range(1, S):
+			var a: int = map_pid[z * S + x]
+			if a != map_pid[z * S + x - 1] or a != map_pid[(z - 1) * S + x]:
+				img.set_pixel(x, z, Color(0.12, 0.09, 0.06))
+	map_img = img
+	return img
+
+
+## Po zmianie właściciela: odśwież kolory, jeśli teren mapy już jest policzony.
+func refresh_map_owners() -> void:
+	if map_base == null:
+		map_img = null
+		return
+	rebake_map_owners()
+
+
+var map_result: Dictionary = {}
+
+
+## Wątek zapisuje wynik na kopii świata; główny wątek czyta go po wait_for_task_completion.
+func _compute_map_data() -> void:
+	map_result = _compute_map_body()
+
+
+## Teren mapy bez kolorów właścicieli. Wołane na kopii świata, w wątku.
+func _compute_map_body() -> Dictionary:
 	var S := 256
-	map_img = Image.create(S, S, false, Image.FORMAT_RGB8)
+	var base := Image.create(S, S, false, Image.FORMAT_RGB8)
 	var pid := PackedInt32Array()
 	pid.resize(S * S)
 	var rng := RandomNumberGenerator.new()
@@ -666,25 +925,18 @@ func build_world_map() -> Image:
 			var c := color_for(s, wx, wz, rng)
 			if s.x == T.LAND and n_forest.get_noise_2d(wx, wz) > 0.22 and Vector2(wx, wz).distance_to(HOME_C) > 40.0:
 				c = Color(0.20, 0.36, 0.12)
-			var pi := province_at(Vector3(wx, 0, wz))
-			pid[z * S + x] = pi
-			var o: int = provinces[pi]["owner"]
-			if o == Owner.PLAYER:
-				c = c.lerp(Color(0.95, 0.80, 0.30), 0.25)
-			elif o == Owner.VILLAGE:
-				c = c.lerp(provinces[pi]["color"], 0.22)
-			elif o == Owner.BANDITS:
-				c = c.lerp(Color(0.15, 0.10, 0.08), 0.30)
-			map_img.set_pixel(x, z, c)
-	for z in range(1, S):
-		for x in range(1, S):
-			var a := pid[z * S + x]
-			if a != pid[z * S + x - 1] or a != pid[(z - 1) * S + x]:
-				map_img.set_pixel(x, z, Color(0.12, 0.09, 0.06))
-	return map_img
+			pid[z * S + x] = province_at(Vector3(wx, 0, wz))
+			base.set_pixel(x, z, c)
+	return {"base": base, "pid": pid}
 
 
 ## Przed usunięciem świata (wyjście z gry, przeładowanie): poczekaj na wątki budujące kawałki.
 func _exit_tree() -> void:
 	streaming = false
 	wait_all()
+	if map_task != -1:
+		WorkerThreadPool.wait_for_task_completion(map_task)
+		map_task = -1
+	if is_instance_valid(map_calc):
+		map_calc.free()
+		map_calc = null

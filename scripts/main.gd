@@ -33,6 +33,8 @@ const WarScript = preload("res://scripts/war.gd")
 const DynastyScript = preload("res://scripts/dynasty.gd")
 const StoryScript = preload("res://scripts/story.gd")
 const SfxScript = preload("res://scripts/sfx.gd")
+const AmbienceScript = preload("res://scripts/ambience.gd")
+const CityLifeScript = preload("res://scripts/city_life.gd")
 const MenuScript = preload("res://scripts/menu.gd")
 static var show_menu := true          # menu główne na start (testy, zrzuty: false)
 static var world_seed := 2026
@@ -41,6 +43,8 @@ static var s_year_days := 4
 var threat := 1.0
 var year_days := 4
 var sfx: Node
+var ambience: Node     # dźwięk, muzyka, pogoda
+var city: Node         # sąsiedztwo, incydenty, plac ćwiczeń, wyprawy
 var menu: CanvasLayer
 var story: Node
 const WALL_MODE := 102
@@ -93,9 +97,10 @@ const RUINS := [Vector3(35.5, 0, 13.0), Vector3(44.0, 0, 40.0), Vector3(5.5, 0, 
 const RUIN_REWARDS := [{"plank": 6, "stone": 4}, {"bread": 5, "flour": 2}, {"weapon": 3, "stone": 2}, {"people": 3}, {"weapon": 4, "bread": 4}, {"people": 4}]
 const MAP_SIZE := 64.0
 const ROAD_MODE := 100
-const GOOD_NAMES := {"log": "kłody", "plank": "deski", "stone": "kamień", "wheat": "zboże", "flour": "mąka", "bread": "chleb", "weapon": "broń"}
+const GOOD_NAMES := {"log": "kłody", "plank": "deski", "stone": "kamień", "wheat": "zboże", "flour": "mąka", "bread": "chleb", "weapon": "broń",
+	"ore": "ruda", "coal": "węgiel", "iron": "żelazo", "meat": "mięso", "fish": "ryby"}
 const FIELD_GROW_TIME := 45.0
-const ALL_KINDS := [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+const ALL_KINDS := [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]
 const RALLY_MODE := 101
 
 const TREE_VARIANTS := 6
@@ -183,6 +188,7 @@ func _ready() -> void:
 	territory.setup(MAP_SIZE, WORLD, 1.0)
 	_setup_environment()
 	add_child(WorldGen.build_terrain(rng))
+	_valley_solids()
 	add_child(WorldGen.build_house(rng))
 	_spawn_trees()
 
@@ -347,6 +353,16 @@ func _ready() -> void:
 	sfx = SfxScript.new()
 	sfx.name = "Sfx"
 	add_child(sfx)
+	city = CityLifeScript.new()
+	city.name = "CityLife"
+	add_child(city)
+	city.setup(self)
+	ambience = AmbienceScript.new()
+	ambience.name = "Ambience"
+	add_child(ambience)
+	ambience.setup(self)
+	ambience.music_on = music_on
+	ambience.sound_on = sound_on
 	if show_menu and pending_state == null:
 		menu = MenuScript.new()
 		add_child(menu)
@@ -404,6 +420,7 @@ func _setup_environment() -> void:
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	sun.directional_shadow_max_distance = 90.0
 	add_child(sun)
+	load_settings()
 
 
 func _spawn_trees() -> void:
@@ -473,6 +490,70 @@ func _setup_hud() -> void:
 	ui.setup(self)
 
 
+# ======================= USTAWIENIA GRAFIKI =======================
+const SETTINGS_PATH := "user://ustawienia.cfg"
+const GFX_NAMES := ["Niska", "Średnia", "Wysoka"]
+static var gfx_quality := 1     # 1 = Średnia (pierwsze uruchomienie; Wysoka jest w F1)
+static var music_on := true
+static var sound_on := true
+
+
+func load_settings() -> void:
+	var cf := ConfigFile.new()
+	if cf.load(SETTINGS_PATH) == OK:
+		gfx_quality = clampi(int(cf.get_value("grafika", "jakosc", 1)), 0, 2)
+		music_on = bool(cf.get_value("dzwiek", "muzyka", true))
+		sound_on = bool(cf.get_value("dzwiek", "efekty", true))
+	else:
+		# brak pliku = pierwsze uruchomienie
+		gfx_quality = 1
+		music_on = true
+		sound_on = true
+	apply_graphics(gfx_quality)
+
+
+func save_settings() -> void:
+	var cf := ConfigFile.new()
+	cf.set_value("grafika", "jakosc", gfx_quality)
+	cf.set_value("dzwiek", "muzyka", music_on)
+	cf.set_value("dzwiek", "efekty", sound_on)
+	cf.save(SETTINGS_PATH)
+
+
+## Wysoka = dokładnie wygląd z konceptów. Średnia i Niska – dla słabszych komputerów.
+func apply_graphics(q: int) -> void:
+	gfx_quality = clampi(q, 0, 2)
+	if env:
+		env.ssao_enabled = gfx_quality >= 1
+		env.ssil_enabled = gfx_quality >= 2
+	if sun:
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if gfx_quality == 2 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+		sun.directional_shadow_max_distance = [50.0, 70.0, 90.0][gfx_quality]
+	RenderingServer.directional_shadow_atlas_set_size([2048, 4096, 8192][gfx_quality], true)
+	if is_inside_tree():
+		get_viewport().msaa_3d = Viewport.MSAA_2X if gfx_quality >= 1 else Viewport.MSAA_DISABLED
+		var cs := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if gfx_quality == 2 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		for n in get_tree().get_nodes_in_group("small_props"):
+			n.cast_shadow = cs
+
+
+func set_graphics(q: int) -> void:
+	apply_graphics(q)
+	save_settings()
+	notify("Grafika: %s" % GFX_NAMES[gfx_quality], Color(0.75, 0.85, 1.0))
+
+
+func set_audio(music: bool, effects: bool) -> void:
+	music_on = music
+	sound_on = effects
+	if ambience:
+		ambience.music_on = music
+		ambience.sound_on = effects
+	if sfx:
+		sfx.enabled = effects
+	save_settings()
+
+
 func set_speed(sp: int) -> void:
 	speed = sp
 
@@ -507,18 +588,21 @@ func workers_of(b: Node3D) -> Array:
 func _process(delta: float) -> void:
 	if speed > 0:
 		simulate(minf(delta, 0.05) * speed)
-		if hero:
-			var d := Vector2.ZERO
-			if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
-				d.y -= 1
-			if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
-				d.y += 1
-			if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
-				d.x -= 1
-			if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
-				d.x += 1
-			hero.control(minf(delta, 0.05), d, Input.is_key_pressed(KEY_SHIFT), rig.rotation.y)
+	# władca chodzi także na pauzie (czas gry stoi), ale nie przy otwartym menu
+	if hero and not (menu and menu.visible):
+		var d := Vector2.ZERO
+		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+			d.y -= 1
+		if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+			d.y += 1
+		if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+			d.x -= 1
+		if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+			d.x += 1
+		hero.control(minf(delta, 0.05), d, Input.is_key_pressed(KEY_SHIFT), rig.rotation.y)
 	_apply_daylight()
+	if ambience:
+		ambience.frame_tick(delta)
 	if world and stream_world and rig:
 		world.update(rig.position, clampf(rig.zoom * 2.2, 40.0, 100.0))
 	ui_timer -= delta
@@ -529,6 +613,14 @@ func _process(delta: float) -> void:
 
 ## Jeden krok symulacji (używany też przez testy).
 func simulate(delta: float) -> void:
+	if ambience:
+		ambience.sim_tick(delta)
+	if city and gates:
+		city.tick(delta)
+	if hero:
+		hero.combat_tick(delta)
+		if hero.hp <= 0.0 and not in_cave:
+			_hero_down()
 	for t in trees:
 		t.tick(delta)
 	for b in buildings:
@@ -543,8 +635,6 @@ func simulate(delta: float) -> void:
 	walls.tick(delta)
 	war.tick(delta)
 	story.tick(delta)
-	if hero and not in_cave:
-		hero.hp = minf(hero.hp + (2.0 if lord_home() else 0.5) * delta, hero.max_hp())
 	_level_tick(delta)
 	if city_mode:
 		_city_tick(delta)
@@ -561,19 +651,19 @@ func simulate(delta: float) -> void:
 			elif is_instance_valid(rb):
 				spawn_worker_for(rb)
 	if combat.alarm:
-		territory.flush()
+		territory.flush_tick(delta)
 		return
 	var lf: float = lord_factor() * sim.work_factor()
 	for w in woodcutters:
-		w.tick(delta * (w.work_speed() if city_mode else 1.0) * lf)
+		w.tick(delta * (w.work_speed() if city_mode else 1.0) * lf * city.work_mult(w))
 	for f in foresters:
-		f.tick(delta * (f.work_speed() if city_mode else 1.0) * lf)
+		f.tick(delta * (f.work_speed() if city_mode else 1.0) * lf * city.work_mult(f))
 	for sw in sawyers:
-		sw.tick(delta * (sw.work_speed() if city_mode else 1.0) * lf)
+		sw.tick(delta * (sw.work_speed() if city_mode else 1.0) * lf * city.work_mult(sw))
 	for c in carriers:
 		c.tick(delta)
 	for w in workers:
-		w.tick(delta * (w.work_speed() if city_mode else 1.0) * lf)
+		w.tick(delta * (w.work_speed() if city_mode else 1.0) * lf * city.work_mult(w))
 	dispatch_timer -= delta
 	if dispatch_timer <= 0.0:
 		dispatch_timer = 0.5
@@ -583,7 +673,7 @@ func simulate(delta: float) -> void:
 		if stumps[i][1] <= 0.0:
 			stumps[i][0].queue_free()
 			stumps.remove_at(i)
-	territory.flush()
+	territory.flush_tick(delta)
 	day_time += delta / DAY_LENGTH
 	if day_time >= 1.0:
 		day_time -= 1.0
@@ -652,7 +742,14 @@ func _apply_daylight() -> void:
 
 func clock_text() -> String:
 	var minutes := int(day_time * 24.0 * 60.0)
-	return "D%d %s %02d:%02d" % [day, SEASONS[season()], minutes / 60, minutes % 60]
+	var w := ""
+	if ambience and ambience.weather != 0:
+		w = " · " + ambience.WEATHER_NAMES[ambience.weather]
+	return "D%d %s %02d:%02d%s" % [day, SEASONS[season()], minutes / 60, minutes % 60, w]
+
+
+func raining() -> bool:
+	return ambience != null and ambience.raining()
 
 
 ## Pora roku: 0 wiosna, 1 lato, 2 jesień, 3 zima.
@@ -906,6 +1003,18 @@ func _prepare_buildings() -> void:
 				info = BuildingsGen.cathedral(rng)
 			BuildingScript.Kind.CASTLE:
 				info = BuildingsGen.castle(rng)
+			BuildingScript.Kind.TRAINING_GROUND:
+				info = BuildingsGen.training_ground(rng)
+			BuildingScript.Kind.MINE:
+				info = BuildingsGen.mine(rng)
+			BuildingScript.Kind.CHARCOAL:
+				info = BuildingsGen.charcoal_kiln(rng)
+			BuildingScript.Kind.SMELTER:
+				info = BuildingsGen.smelter(rng)
+			BuildingScript.Kind.HUNTER:
+				info = BuildingsGen.hunter_hut(rng)
+			BuildingScript.Kind.FISHER:
+				info = BuildingsGen.fisher_hut(rng)
 			_:
 				info = BuildingsGen.bakery(rng)
 		var m := {
@@ -1006,6 +1115,8 @@ func can_place(kind: int, center: Vector3) -> bool:
 		return false
 	if kind == BuildingScript.Kind.CATHEDRAL and gates and not hero.has_item("relikwia"):
 		return false
+	if kind == BuildingScript.Kind.FISHER and not near_water(center, 6.0):
+		return false
 	if r.grow(0.4).has_point(Vector2(CAMPFIRE_POS.x, CAMPFIRE_POS.z)) and start_small:
 		return false
 	for blk in BLOCKED:
@@ -1078,6 +1189,13 @@ func place_building(kind: int, center: Vector3) -> Node3D:
 
 ## Budynek ukończony: chata drwala daje nowego drwala, tartak – tracza.
 func on_building_done(b: Node3D) -> void:
+	if loading:
+		# wczytywanie: tylko pracownik budynku, bez nagród, koni i wpisów w kronice (są w zapisie)
+		if not b.kind in [BuildingScript.Kind.TOWER, BuildingScript.Kind.HOUSE, BuildingScript.Kind.BARRACKS,
+				BuildingScript.Kind.BELL, BuildingScript.Kind.TOWN_HALL, BuildingScript.Kind.CASTLE,
+				BuildingScript.Kind.CATHEDRAL, BuildingScript.Kind.STABLE]:
+			spawn_worker_for(b)
+		return
 	notify("Ukończono: %s" % BuildingScript.NAMES[b.kind], Color(0.75, 0.95, 0.65))
 	territory.reveal(b.position, 4.0)
 	if b.kind == BuildingScript.Kind.TOWER:
@@ -1142,9 +1260,23 @@ func spawn_worker_for(b: Node3D) -> void:
 		fo.set_meta("b", b)
 		add_child(fo)
 		foresters.append(fo)
-	elif b.kind in [BuildingScript.Kind.QUARRY, BuildingScript.Kind.FARM, BuildingScript.Kind.WINDMILL, BuildingScript.Kind.BAKERY, BuildingScript.Kind.SMITHY, BuildingScript.Kind.MINT]:
+	elif b.kind in [BuildingScript.Kind.QUARRY, BuildingScript.Kind.FARM, BuildingScript.Kind.WINDMILL, BuildingScript.Kind.BAKERY, BuildingScript.Kind.SMITHY, BuildingScript.Kind.MINT,
+			BuildingScript.Kind.MINE, BuildingScript.Kind.CHARCOAL, BuildingScript.Kind.SMELTER, BuildingScript.Kind.HUNTER, BuildingScript.Kind.FISHER]:
 		var w
+		var jobs := {
+			BuildingScript.Kind.MINE: ["Górnik", "kopie rudę", Color(0.30, 0.27, 0.25)],
+			BuildingScript.Kind.CHARCOAL: ["Węglarz", "pilnuje mielerza", Color(0.18, 0.17, 0.16)],
+			BuildingScript.Kind.SMELTER: ["Hutnik", "wytapia żelazo", Color(0.35, 0.22, 0.15)],
+			BuildingScript.Kind.HUNTER: ["Myśliwy", "poluje w lesie", Color(0.35, 0.40, 0.20)],
+			BuildingScript.Kind.FISHER: ["Rybak", "łowi ryby", Color(0.30, 0.40, 0.55)],
+		}
 		match b.kind:
+			BuildingScript.Kind.MINE, BuildingScript.Kind.CHARCOAL, BuildingScript.Kind.SMELTER, BuildingScript.Kind.HUNTER, BuildingScript.Kind.FISHER:
+				w = ProducerScript.new()
+				w.recipe = BuildingScript.RECIPES[b.kind]
+				w.set_meta("t", jobs[b.kind][0])
+				w.job_name = jobs[b.kind][1]
+				w.apron = jobs[b.kind][2]
 			BuildingScript.Kind.QUARRY:
 				w = StonemasonScript.new()
 				w.set_meta("t", "Kamieniarz")
@@ -1426,6 +1558,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_R:
 				if hero and count_done(BuildingScript.Kind.STABLE) > 0:
 					hero.set_mounted(not hero.mounted)
+			KEY_F3:
+				ui.toggle_fps()
+			KEY_X:
+				hero_attack()
+			KEY_G:
+				combat.toggle_follow()
 			KEY_F5:
 				save_game()
 			KEY_F9:
@@ -1478,6 +1616,70 @@ static var pending_state = null
 
 
 ## Stan gry jako słownik (do pliku JSON).
+var loading := false   # true podczas apply_state
+
+
+## Klucz mieszkańca do zapisu: jego budynek („b3”) albo droga („r5”), „-” gdy bez przydziału.
+func _person_key(v) -> String:
+	if v in carriers:
+		return "r%d" % logistics.roads.find(v.road)
+	var b = null
+	if v in sawyers:
+		b = v.mill
+	elif v in foresters:
+		b = v.get_meta("b") if v.has_meta("b") else null
+	else:
+		b = v.get("home")
+	if b is Node3D and b in buildings:
+		return "b%d" % buildings.find(b)
+	return "-"
+
+
+func _people_lists() -> Dictionary:
+	return {"w": woodcutters, "f": foresters, "s": sawyers, "c": carriers, "x": workers}
+
+
+func _people_to_list() -> Array:
+	var out := []
+	var L := _people_lists()
+	for cat in L:
+		for v in L[cat]:
+			out.append([cat, _person_key(v), v.full_name, v.stats, v.happy, v.work_done])
+	return out
+
+
+## Po wczytaniu: każdemu zapisanemu mieszkańcowi przywraca imię i cechy, nadmiarowych usuwa.
+func _people_from_list(arr: Array) -> void:
+	var L := _people_lists()
+	var used := {}
+	for e in arr:
+		var lst: Array = L.get(e[0], [])
+		for v in lst:
+			if used.has(v) or _person_key(v) != str(e[1]):
+				continue
+			used[v] = true
+			v.full_name = str(e[2])
+			v.stats = (e[3] as Array).map(func(x): return int(x))
+			v.happy = float(e[4])
+			v.work_done = int(e[5]) if e.size() > 5 else 0
+			break
+	for cat in L:
+		var lst: Array = L[cat]
+		for v in lst.duplicate():
+			if used.has(v):
+				continue
+			lst.erase(v)
+			if cat == "c":
+				if v.job:
+					v.job.node.queue_free()
+				v.road.carrier = null
+				if not pending_roads.has(v.road):
+					pending_roads.append(v.road)
+			elif cat == "w" and v.target_tree and is_instance_valid(v.target_tree):
+				v.target_tree.reserved = false
+			v.queue_free()
+
+
 func serialize() -> Dictionary:
 	var goods := {}
 	for g in GOOD_NAMES:
@@ -1504,11 +1706,16 @@ func serialize() -> Dictionary:
 		camp.append(st.destroyed)
 	return {
 		"version": 1, "goods": goods, "gold": gold, "level": settlement_level, "renown": renown, "mounted": hero.mounted, "hero_d": hero.to_dict(), "sim": sim.to_dict(), "walls": walls.to_dict(), "war": war.to_dict(), "dyn": dynasty.to_dict(), "story": story.to_dict(), "caves": caves.caves.map(func(c): return c["cleared"]), "prov": world.provinces.map(func(p): return p["owner"]), "hero": [hero.position.x, hero.position.z], "buildings": blds, "roads": rds, "circles": circ, "trees": trs, "rocks": rks,
-		"free_people": free_people, "pending_roads": pending_roads.size(), "day": day, "day_time": day_time, "quest": quests.index, "ruins": ruins.map(func(r): return r[2]),
+		"people": _people_to_list(), "free_people": free_people, "pending_roads": pending_roads.size(), "day": day, "day_time": day_time, "quest": quests.index, "ruins": ruins.map(func(r): return r[2]),
 		"fog": Marshalls.raw_to_base64(territory.img.save_png_to_buffer()),
 		"combat": {"t": C.t, "next_raid": C.next_raid if C.next_raid != INF else -1.0, "camp_cleared": C.camp_cleared,
 			"camp": camp, "soldiers": C.soldiers.size(), "catapults": C.catapults.size(),
+			"soldier_types": C.soldiers.map(func(s): return s.utype),
+			"soldier_hp": C.soldiers.map(func(s): return s.hp),
+			"formation": C.formation, "follow": C.follow_hero,
 			"rally": [C.rally.x, C.rally.z], "kills": C.kills, "stolen": C.stolen, "dens": C.dens_spawned},
+		"city": city.to_dict() if city else {},
+		"weather": ambience.to_dict() if ambience else {},
 	}
 
 
@@ -1539,6 +1746,11 @@ func load_game() -> void:
 func apply_state(d: Dictionary) -> void:
 	var quiet := ui
 	ui = null    # bez powiadomień podczas odtwarzania
+	loading = true
+	# granice najpierw: drogi i budynki sprawdzają, czy leżą w granicach
+	territory.circles.clear()
+	for c in d["circles"]:
+		territory.circles.append([Vector2(c[0], c[1]), float(c[2])])
 	# drzewa
 	for t in trees:
 		t.queue_free()
@@ -1592,6 +1804,8 @@ func apply_state(d: Dictionary) -> void:
 	for r in d["roads"]:
 		logistics.build_road(Vector3(r[0], 0, r[1]), Vector3(r[2], 0, r[3]))
 	free_people = int(d["free_people"])
+	if d.has("people"):
+		_people_from_list(d["people"])
 	day = int(d.get("day", 1))
 	day_time = float(d.get("day_time", 0.35))
 	quests.index = int(d.get("quest", 0))
@@ -1660,10 +1874,20 @@ func apply_state(d: Dictionary) -> void:
 			combat.bandits.erase(b)
 			b.queue_free()
 	var S = load("res://scripts/soldier.gd")
-	for i in int(cd["soldiers"]):
+	var types: Array = cd.get("soldier_types", [])
+	var hps: Array = cd.get("soldier_hp", [])
+	if types.is_empty():
+		for _i in int(cd["soldiers"]):
+			types.append(0)
+	combat.formation = int(cd.get("formation", 0))
+	combat.follow_hero = bool(cd.get("follow", false))
+	for i in types.size():
 		var s = S.new()
 		s.combat = combat
 		s.main = self
+		s.set_type(int(types[i]))
+		if i < hps.size():
+			s.hp = int(hps[i])
 		s.position = Vector3(cd["rally"][0], 0, cd["rally"][1])
 		combat.add_child(s)
 		combat.soldiers.append(s)
@@ -1675,6 +1899,11 @@ func apply_state(d: Dictionary) -> void:
 		combat.add_child(c)
 		combat.catapults.append(c)
 	combat.set_rally(Vector3(cd["rally"][0], 0, cd["rally"][1]))
+	if city and d.has("city"):
+		city.from_dict(d["city"])
+	if ambience and d.has("weather"):
+		ambience.from_dict(d["weather"])
+	loading = false
 	ui = quiet
 	notify("Gra wczytana.", Color(0.75, 0.95, 0.65))
 
@@ -1713,13 +1942,16 @@ func _city_tick(delta: float) -> void:
 	var pop := population()
 	var reasons := []
 	var base := 50.0
-	var bread: int = storage.amount("bread")
+	var bread: int = storage.amount("bread") + storage.amount("meat") + storage.amount("fish")
 	if bread >= maxi(pop / 4, 1):
 		base += 15.0
-		reasons.append("+15 dość chleba")
+		reasons.append("+15 dość jedzenia (chleb, mięso, ryby)")
+		if storage.amount("bread") > 0 and storage.amount("meat") + storage.amount("fish") > 0:
+			base += 5.0
+			reasons.append("+5 urozmaicone jedzenie")
 	elif bread == 0 and day > 2:
 		base -= 15.0
-		reasons.append("−15 brak chleba")
+		reasons.append("−15 brak jedzenia")
 	if pop <= housing():
 		base += 10.0
 		reasons.append("+10 każdy ma dach nad głową")
@@ -1849,10 +2081,12 @@ func _setup_lord() -> void:
 			t.queue_free()
 	_build_campfire(VAGRANT_CAMP, false)
 	var tent := MeshInstance3D.new()
-	tent.mesh = VB.build_mesh(BuildingsGen.tent_voxels(rng))
+	var tvox: Dictionary = BuildingsGen.tent_voxels(rng)
+	tent.mesh = VB.build_mesh(tvox)
 	tent.position = VAGRANT_CAMP + Vector3(-1.6, 0, -1.2)
 	tent.rotation.y = 0.5
 	add_child(tent)
+	add_voxel_obstacles(tvox, tent.transform)
 	for i in 2:
 		_spawn_vagrant()
 
@@ -1861,7 +2095,8 @@ func _build_campfire(at: Vector3, with_logs: bool) -> void:
 	var fire := Node3D.new()
 	fire.position = at
 	var mi := MeshInstance3D.new()
-	mi.mesh = VB.build_mesh(BuildingsGen.campfire_voxels(rng, with_logs))
+	var fvox: Dictionary = BuildingsGen.campfire_voxels(rng, with_logs)
+	mi.mesh = VB.build_mesh(fvox)
 	fire.add_child(mi)
 	var flames := MeshInstance3D.new()
 	flames.mesh = VB.build_mesh(BuildingsGen.campfire_flames(), VB.glow_material())
@@ -1876,6 +2111,7 @@ func _build_campfire(at: Vector3, with_logs: bool) -> void:
 	light.position.y = 0.6
 	fire.add_child(light)
 	add_child(fire)
+	add_voxel_obstacles(fvox, fire.transform, 1)
 
 
 func _spawn_vagrant() -> void:
@@ -1962,23 +2198,176 @@ func in_command_range(p: Vector3) -> bool:
 
 
 ## Czy władca może tu stanąć (granice mapy, budynki, magazyn, chata, jezioro).
+# ---------- kolizje władcy z przedmiotami ----------
+const SOLID_CELL := 0.2          # siatka kolizji 20 cm
+const HERO_R := 0.25             # promień władcy
+var solid_cells := {}            # Vector2i -> liczba nakładek (płoty, namioty, drzewa świata…)
+var chunk_solids := {}           # Vector2i kawałka -> lista kluczy solid_cells do zdjęcia przy wyładowaniu
+var _solid_chunk := Vector2i.ZERO
+var _solid_chunk_on := false
+
+
+func _solid_key(x: float, z: float) -> Vector2i:
+	return Vector2i(floori(x / SOLID_CELL), floori(z / SOLID_CELL))
+
+
+## Kolizje dokładane przy wczytaniu kawałka świata – zdejmowane razem z nim.
+func begin_chunk_solids(k: Vector2i) -> void:
+	_solid_chunk = k
+	_solid_chunk_on = true
+	chunk_solids[k] = []
+
+
+func end_chunk_solids() -> void:
+	_solid_chunk_on = false
+
+
+func clear_chunk_solids(k: Vector2i) -> void:
+	if not chunk_solids.has(k):
+		return
+	for key in chunk_solids[k]:
+		var n := int(solid_cells.get(key, 0)) - 1
+		if n <= 0:
+			solid_cells.erase(key)
+		else:
+			solid_cells[key] = n
+	chunk_solids.erase(k)
+
+
+func add_solid_point(x: float, z: float) -> void:
+	var key := _solid_key(x, z)
+	solid_cells[key] = int(solid_cells.get(key, 0)) + 1
+	if _solid_chunk_on:
+		chunk_solids[_solid_chunk].append(key)
+
+
+## Przeszkoda z listy kostek (namiot, ognisko z ławkami, palisada, szałas): kolumny wyższe niż 20 cm.
+func add_voxel_obstacles(vox: Dictionary, xf: Transform3D, min_y := 2, max_y := 18) -> void:
+	for k in vox:
+		if k.y < min_y or k.y > max_y:
+			continue
+		var wp := xf * (Vector3(k.x + 0.5, 0, k.z + 0.5) * VB.CUBE)
+		add_solid_point(wp.x, wp.z)
+
+
+## Przeszkoda prostokątna (budynek wioski), obrócona razem z budynkiem.
+func add_rect_obstacle(xf: Transform3D, size: Vector2) -> void:
+	var hx := size.x * 0.5 - 0.15
+	var hz := size.y * 0.5 - 0.15
+	var x := -hx
+	while x <= hx:
+		var z := -hz
+		while z <= hz:
+			var wp := xf * Vector3(x, 0, z)
+			add_solid_point(wp.x, wp.z)
+			z += SOLID_CELL * 0.7
+		x += SOLID_CELL * 0.7
+
+
+func _valley_solids() -> void:
+	for c in WorldGen.solid_decor:
+		add_solid_point(c.x, c.y)
+
+
+func _hits_solid(v: Vector2) -> bool:
+	var a := _solid_key(v.x - HERO_R, v.y - HERO_R)
+	var b := _solid_key(v.x + HERO_R, v.y + HERO_R)
+	for x in range(a.x, b.x + 1):
+		for z in range(a.y, b.y + 1):
+			if solid_cells.has(Vector2i(x, z)):
+				return true
+	return false
+
+
 func hero_walkable(p: Vector3) -> bool:
 	var v := Vector2(p.x, p.z)
 	if in_cave:
 		return caves.walkable(p)
 	if walls and hero and walls.blocking(hero.position, p, true) != null:
 		return false
+	if _hits_solid(v):
+		return false
+	# budynki gracza blokują także poza doliną (wieża postawiona w prowincji)
+	for b in buildings:
+		if b.footprint().grow(-0.15 + HERO_R).has_point(v):
+			return false
 	if not Rect2(0, 0, MAP_SIZE, MAP_SIZE).has_point(v):
 		return world != null and world.walkable(p)
 	for blk in BLOCKED:
-		if blk.grow(-0.2).has_point(v):
+		if blk.grow(-0.2 + HERO_R).has_point(v):
 			return false
-	for b in buildings:
-		if b.footprint().grow(-0.15).has_point(v):
+	for t in trees:
+		if t.state == TreeScript.State.STANDING and Vector2(t.position.x, t.position.z).distance_to(v) < 0.3 + HERO_R:
+			return false
+	for r in rocks:
+		if Vector2(r.position.x, r.position.z).distance_to(v) < r.radius * 0.8 + HERO_R:
 			return false
 	if WorldGen.lake_at(int(p.x * 10.0), int(p.z * 10.0)) == 1:
 		return false
 	return true
+
+
+## Czy w promieniu r jest woda (strumień, jezioro doliny albo rzeka / jezioro świata).
+func near_water(c: Vector3, r: float) -> bool:
+	for i in 16:
+		for d in [r * 0.5, r]:
+			var p: Vector3 = c + Vector3(cos(TAU * i / 16.0), 0, sin(TAU * i / 16.0)) * d
+			if Rect2(0, 0, MAP_SIZE, MAP_SIZE).has_point(Vector2(p.x, p.z)):
+				if WorldGen.is_stream_m(p) or WorldGen.lake_at(int(p.x * 10.0), int(p.z * 10.0)) != 0:
+					return true
+			elif world:
+				var t: int = world.sample(p.x, p.z).x
+				if t == WorldChunks.T.RIVER or t == WorldChunks.T.LAKE:
+					return true
+	return false
+
+
+## Cios mieczem władcy (X): najbliższy wróg w łuku 120° przed nim (nie za plecami).
+func hero_attack() -> bool:
+	if hero == null or in_cave or hero.attack_cd > 0.0 or hero.hp <= 0:
+		return false
+	hero.attack_cd = 0.55
+	hero.swing()
+	var fwd := Vector3(-sin(hero.rotation.y), 0.0, -cos(hero.rotation.y))
+	var best = null
+	var bd := 1.9 if not hero.mounted else 2.4
+	for e in combat.enemies():
+		if e.hp <= 0:
+			continue
+		var to: Vector3 = e.position - hero.position
+		to.y = 0.0
+		var d: float = to.length()
+		if d >= bd or d < 0.05:
+			continue
+		if fwd.dot(to / d) < 0.5:
+			continue
+		bd = d
+		best = e
+	if best == null:
+		return false
+	hero._face(best.position)
+	best.hurt(maxi(1, int(round(hero.attack_power() / 4.0))))
+	if ambience:
+		ambience.play("hit", -6.0)
+	if best.hp <= 0:
+		hero.gain_xp(10)
+	return true
+
+
+## Władca padł w świecie: drużyna odnosi go do osady.
+func _hero_down() -> void:
+	var lost := gold / 5
+	gold -= lost
+	hero.hp = hero.max_hp() * 0.5
+	hero.position = storage.drop_point() + Vector3(1.2, 0, 1.0)
+	for w in combat.wolves:
+		if w.target == hero:
+			w.target = null
+			w.state = w.State.RETURN
+	for b in combat.bandits:
+		if b.foe == hero:
+			b.foe = null
+	notify("Władca padł ranny! Drużyna zaniosła go do osady (–%d złota)." % lost, Color(1.0, 0.45, 0.35))
 
 
 ## Werbunek wędrowca za złoto (władca przy obozowisku).
@@ -2032,7 +2421,7 @@ func upgrade_cost_text(b) -> String:
 # ======================= KAMIENIE MILOWE OSADY (E2) =======================
 
 ## Poziom, od którego można stawiać budynek (1 = od początku).
-const UNLOCK := {14: 2, 16: 2, 19: 3, 20: 3, 15: 3, 17: 3, 18: 3, 21: 4, 22: 5, 23: 5}
+const UNLOCK := {14: 2, 16: 2, 19: 3, 20: 3, 15: 3, 17: 3, 18: 3, 21: 4, 22: 5, 23: 5, 24: 2, 25: 2, 26: 2, 27: 3}
 
 
 func unlocked(kind: int) -> bool:
@@ -2145,7 +2534,7 @@ func claim_province(p: Vector3) -> bool:
 		return false
 	pr["owner"] = WorldChunks.Owner.PLAYER
 	renown += 25
-	world.map_img = null
+	world.refresh_map_owners()
 	notify("Prowincja %s należy teraz do Ciebie! Renoma +25." % pr["name"], Color(1.0, 0.86, 0.35))
 	if dynasty:
 		dynasty.write("Prowincja %s przyłączona do królestwa." % pr["name"])

@@ -73,6 +73,7 @@ static func is_path(x: int, z: int) -> bool:
 const STREAM_START_Z := 66
 const BRIDGE := Rect2i(192, 184, 16, 14)   # x, z, szer., głęb.
 const GARDEN := Rect2i(80, 204, 34, 28)
+static var solid_decor: PackedVector2Array      # środki zajętych kolumn (m) – kolizje władcy
 static var last_colors: PackedColorArray   # kolory terenu (do minimapy)
 
 
@@ -209,20 +210,46 @@ static func build_terrain(rng: RandomNumberGenerator) -> Node3D:
 			decor[Vector3i(x, top, z)] = jitter(rng, Color(0.28, 0.40, 0.09), 0.04)
 
 	_add_props(rng, decor, heights)
+	var before_stream := decor.size()
+	var pre_keys := {}
+	for k in decor:
+		pre_keys[k] = true
 	_add_stream_props(rng, decor)
+	var stream_keys := {}
+	if decor.size() != before_stream:
+		for k in decor:
+			if not pre_keys.has(k):
+				stream_keys[k] = true   # sitowie i kamienie w strumieniu – władca przez nie brodzi
 	_add_garden(rng, decor)
 
+	# kolizje władcy: kolumny dekoracji wyższe niż 20 cm (płoty, skrzynie, latarnie, krzaki, kamienie)
+	solid_decor.clear()
+	for k in decor:
+		if k.x < 0 or k.z < 0 or k.x >= W or k.z >= D:
+			continue
+		var rel: int = k.y - heights[k.z * W + k.x]
+		if rel >= 2 and rel <= 18 and not BRIDGE.has_point(Vector2i(k.x, k.z)) and not stream_keys.has(k):
+			solid_decor.append(Vector2(k.x + 0.5, k.z + 0.5) * VB.CUBE)
 	last_colors = colors
 	var terrain := Node3D.new()
 	terrain.name = "Terrain"
 	terrain.position.y = -BASE * VB.CUBE
-	var gm := MeshInstance3D.new()
-	gm.name = "Ground"
-	gm.mesh = VB.build_heightmap(W, D, heights, colors)
-	terrain.add_child(gm)
+	# grunt w kawałkach 8 x 8 m: karta rysuje tylko to, co widać na ekranie.
+	# Grunt nie rzuca cienia (jest prawie płaski), ale cienie domów, drzew i ludzi na nim leżą.
+	var ground := Node3D.new()
+	ground.name = "Ground"
+	terrain.add_child(ground)
+	var TILE := 80
+	for tz in range(0, D, TILE):
+		for tx in range(0, W, TILE):
+			var gm := MeshInstance3D.new()
+			gm.mesh = VB.build_heightmap(W, D, heights, colors, Rect2i(tx, tz, mini(TILE, W - tx), mini(TILE, D - tz)))
+			gm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			ground.add_child(gm)
 	var dm := MeshInstance3D.new()
 	dm.name = "Decor"
 	dm.mesh = VB.build_mesh(decor)
+	dm.add_to_group("small_props")   # przy niższej jakości grafiki bez cienia
 	terrain.add_child(dm)
 	return terrain
 

@@ -226,7 +226,10 @@ func control(delta: float, dir: Vector2, run: bool, cam_yaw: float) -> void:
 			return
 	_face(target)
 	position = target
+	var old_phase := walk_phase
 	walk_phase += delta * sp * 6.0
+	if main.ambience and int(old_phase / PI) != int(walk_phase / PI):
+		main.ambience.play_at("step", position, -20.0 if not mounted else -14.0)
 	_animate_walk(false)
 	cape.rotation.x = lerpf(cape.rotation.x, 0.18 if run else 0.08, minf(1.0, delta * 6.0))
 	reveal_t -= delta
@@ -303,6 +306,37 @@ func defense() -> float:
 
 func take_damage(d: float) -> void:
 	hp -= maxf(d - defense(), 1.0)
+	since_hit = 0.0
+
+
+var since_hit := 99.0
+var attack_cd := 0.0
+var swing_t := 0.0
+
+
+## Obrażenia od wilków i bandytów w świecie (1 = cios zwykłego bandyty).
+func hurt(d: float) -> void:
+	take_damage(d * 7.0)
+
+
+## Leczenie tylko poza walką (8 s od ostatniego ciosu) i odliczanie ciosów.
+## W osadzie 2 HP/s, w dziczy 0,5 HP/s. W trakcie walki zdrowia nie przybywa.
+func combat_tick(delta: float) -> void:
+	since_hit += delta
+	attack_cd -= delta
+	if since_hit > 8.0 and hp < max_hp():
+		var rate := 2.0
+		if main and not main.in_cave:
+			rate = 2.0 if main.lord_home() else 0.5
+		hp = minf(max_hp(), hp + delta * rate)
+	if swing_t > 0.0:
+		swing_t -= delta
+		if arm_r:
+			arm_r.rotation.x = -2.2 + (0.35 - swing_t) * 9.0
+
+
+func swing() -> void:
+	swing_t = 0.35
 
 
 func xp_needed() -> int:

@@ -12,6 +12,11 @@ var tex: ImageTexture
 var n := 96
 var border: MeshInstance3D
 var dirty := false
+var dirty_rect := Rect2i()
+var upload_count := 0          # ile razy tekstura mgły poszła na kartę
+var upload_bytes := 0          # piksele wysłane (do testu regresji)
+var _flush_cd := 0.0
+const FLUSH_EVERY := 0.25      # nie częściej niż 4 razy na sekundę gry
 
 
 func setup(size_m: float, world: Rect2 = Rect2(), res: float = 0.5) -> void:
@@ -53,11 +58,15 @@ func rect_inside(r: Rect2) -> bool:
 	return true
 
 
-## Odkrywa teren w promieniu r (miękka krawędź).
+## Odkrywa teren w promieniu r (miękka krawędź). Zapisuje prostokąt zmienionych pikseli.
 func reveal(center: Vector3, r: float) -> void:
 	var cx := (center.x - origin.x) / RES
 	var cz := (center.z - origin.y) / RES
 	var rp := r / RES
+	var x0 := n
+	var z0 := n
+	var x1 := 0
+	var z1 := 0
 	var changed := false
 	for z in range(maxi(0, int(cz - rp - 2)), mini(n, int(cz + rp + 3))):
 		for x in range(maxi(0, int(cx - rp - 2)), mini(n, int(cx + rp + 3))):
@@ -66,8 +75,24 @@ func reveal(center: Vector3, r: float) -> void:
 			if v > img.get_pixel(x, z).r + 0.01:
 				img.set_pixel(x, z, Color(v, v, v))
 				changed = true
+				x0 = mini(x0, x)
+				z0 = mini(z0, z)
+				x1 = maxi(x1, x + 1)
+				z1 = maxi(z1, z + 1)
 	if changed:
+		_grow_dirty(Rect2i(x0, z0, x1 - x0, z1 - z0))
+
+
+func _grow_dirty(r: Rect2i) -> void:
+	if not dirty:
+		dirty_rect = r
 		dirty = true
+		return
+	var ax := mini(dirty_rect.position.x, r.position.x)
+	var ay := mini(dirty_rect.position.y, r.position.y)
+	var bx := maxi(dirty_rect.position.x + dirty_rect.size.x, r.position.x + r.size.x)
+	var by := maxi(dirty_rect.position.y + dirty_rect.size.y, r.position.y + r.size.y)
+	dirty_rect = Rect2i(ax, ay, bx - ax, by - ay)
 
 
 func seen(p: Vector3) -> float:
@@ -93,10 +118,35 @@ func explored_ratio() -> float:
 	return s / float(cnt)
 
 
+## Od razu (zapis, zrzut). W grze używaj flush_tick, żeby nie wgrywać 2048² co klatkę.
 func flush() -> void:
-	if dirty:
-		tex.update(img)
-		dirty = false
+	_upload()
+
+
+## Zbija odkrycia z kilku klatek w jedno wysłanie, najwyżej co 0,25 s.
+func flush_tick(delta: float) -> void:
+	if not dirty:
+		return
+	_flush_cd -= delta
+	if _flush_cd > 0.0:
+		return
+	_upload()
+	_flush_cd = FLUSH_EVERY
+
+
+func _upload() -> void:
+	if not dirty or tex == null:
+		return
+	var rect := dirty_rect.intersection(Rect2i(0, 0, n, n))
+	dirty = false
+	dirty_rect = Rect2i()
+	if rect.size.x <= 0 or rect.size.y <= 0:
+		return
+	# Godot 4.7 podmienia całą teksturę naraz. Żeby nie robić tego co klatkę, gra zbija
+	# odkrycia (flush_tick) i trzyma prostokąt zmian – wysyłka najwyżej 4 razy na sekundę.
+	tex.update(img)
+	upload_bytes += n * n
+	upload_count += 1
 
 
 ## Słupki graniczne co ~0,9 m na obwodzie (tylko tam, gdzie nie zachodzi inne koło).

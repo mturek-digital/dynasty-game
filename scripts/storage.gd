@@ -12,7 +12,10 @@ const ZONES := {
 	"bread": [Vector3(1.45, 0.1, 0.35), 2, 3, 0.42, 0.3, 0.2, 4, 0.0],
 	"weapon": [Vector3(1.4, 0.1, -1.35), 2, 3, 0.3, 0.22, 0.12, 4, 0.0],
 }
-const NAMES := {"log": "Kłody", "plank": "Deski", "stone": "Kamień", "wheat": "Zboże", "flour": "Mąka", "bread": "Chleb", "weapon": "Broń"}
+const NAMES := {"log": "Kłody", "plank": "Deski", "stone": "Kamień", "wheat": "Zboże", "flour": "Mąka", "bread": "Chleb", "weapon": "Broń",
+	"ore": "Ruda", "coal": "Węgiel", "iron": "Żelazo", "meat": "Mięso", "fish": "Ryby"}
+## Towary bez własnej strefy na podłodze: liczone na tablicy pod dachem.
+const EXTRA := ["ore", "coal", "iron", "meat", "fish"]
 
 var count := 0                      # kłody (zgodność wstecz)
 var logs: Array[Node3D] = []
@@ -21,8 +24,9 @@ var plank_nodes: Array = []
 var plank_mesh: ArrayMesh
 var log_mesh: ArrayMesh
 var item_meshes := {}
-var goods := {"stone": 0, "wheat": 0, "flour": 0, "bread": 0, "weapon": 0}
-var good_nodes := {"stone": [], "wheat": [], "flour": [], "bread": [], "weapon": []}
+var goods := {"stone": 0, "wheat": 0, "flour": 0, "bread": 0, "weapon": 0, "ore": 0, "coal": 0, "iron": 0, "meat": 0, "fish": 0}
+var good_nodes := {"stone": [], "wheat": [], "flour": [], "bread": [], "weapon": [], "ore": [], "coal": [], "iron": [], "meat": [], "fish": []}
+var extra_label: Label3D
 var labels := {}
 
 
@@ -47,6 +51,16 @@ func setup(mesh: ArrayMesh, glow: ArrayMesh) -> void:
 		lb.position = corner + Vector3(z[3] * (z[1] - 1) * 0.5, 2.9, z[4] * (z[2] - 1) * 0.5)
 		add_child(lb)
 		labels[k] = lb
+	extra_label = Label3D.new()
+	extra_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	extra_label.no_depth_test = true
+	extra_label.font_size = 40
+	extra_label.outline_size = 12
+	extra_label.pixel_size = 0.006
+	extra_label.modulate = Color(1, 0.92, 0.75)
+	extra_label.outline_modulate = Color(0.18, 0.11, 0.06)
+	extra_label.position = Vector3(0, 3.6, -0.4)
+	add_child(extra_label)
 	_refresh()
 
 
@@ -67,6 +81,12 @@ func amount(kind: String) -> int:
 func _refresh() -> void:
 	for k in labels:
 		labels[k].text = "%s\n%d" % [NAMES[k], amount(k)]
+	if extra_label:
+		var parts := []
+		for k in EXTRA:
+			if goods[k] > 0:
+				parts.append("%s %d" % [NAMES[k], goods[k]])
+		extra_label.text = "  ".join(parts)
 
 
 ## Pozycja i-tej sztuki towaru w strefie (None, gdy strefa wizualnie pełna).
@@ -130,12 +150,17 @@ func receive(item_kind: String) -> void:
 		_place(mi, "plank", plank_nodes.size())
 		plank_nodes.append(mi)
 		planks += 1
+	elif goods.has(item_kind) and not ZONES.has(item_kind):
+		mi.free()
+		goods[item_kind] += 1
 	elif goods.has(item_kind):
 		mi.mesh = item_meshes.get(item_kind, plank_mesh)
 		add_child(mi)
 		_place(mi, item_kind, good_nodes[item_kind].size())
 		good_nodes[item_kind].append(mi)
 		goods[item_kind] += 1
+	else:
+		mi.free()
 	_refresh()
 
 
@@ -162,6 +187,7 @@ func take(kind: String) -> bool:
 	if goods.get(kind, 0) <= 0:
 		return false
 	goods[kind] -= 1
-	good_nodes[kind].pop_back().queue_free()
+	if not good_nodes[kind].is_empty():
+		good_nodes[kind].pop_back().queue_free()
 	_refresh()
 	return true

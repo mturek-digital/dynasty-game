@@ -96,6 +96,8 @@ func tick(delta: float) -> void:
 			if _swing(delta):
 				target_tree.hit()
 				hits += 1
+				if main.ambience:
+					main.ambience.play_at("chop", position)
 			if state_time >= SWING_TIME:
 				if hits >= HITS_TO_FELL:
 					target_tree.fell(target_tree.position - position)
@@ -110,6 +112,8 @@ func tick(delta: float) -> void:
 		State.CUT_LOG:
 			if _swing(delta):
 				hits += 1
+				if main.ambience:
+					main.ambience.play_at("chop", position, -9.0)
 			if state_time >= SWING_TIME:
 				if hits >= HITS_TO_CUT:
 					var fwd := -global_basis.z if is_inside_tree() else Vector3(-sin(rotation.y), 0, -cos(rotation.y))
