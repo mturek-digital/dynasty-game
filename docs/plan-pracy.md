@@ -67,6 +67,20 @@ Nie robić tego w tym zleceniu, tylko zapisać kolejność:
 - Budowa kawałka świata nadal może iść równolegle z ruchem władcy. Mapa M już korzysta z kopii danych.
 - Zrzuty w tym środowisku są headless. Jeśli obraz wyjdzie pusty, w opisie PR będzie napisane, czego nie dało się pokazać, i komenda do powtórzenia na Macu.
 
-## Od czego zacząć, gdy praca stanie
+## STOP-LIMIT (6 grudnia 2026, wieczór)
 
-Zlecenie jedzenie → ulepszenia → samouczek jest zrobione na gałęziach i w PR #5, #6 i #7. Następny krok to test na Macu właściciela, nie nowy kod. Nie scalaj PR #2, #3 ani #4 samodzielnie. Kolejność scalania jest wyżej.
+Praca przerwana na czysto. Drzewo robocze puste, nic nie zostało w połowie. Ostatni commit: `a142d2b` na `cursor/samouczek`.
+
+Zrobione:
+
+- PR #2 — poprawki z recenzji i ten plan (`poprawki-z-recenzji`).
+- PR #5 — jedzenie. Testy zielone, zrzuty w opisie.
+- PR #6 — ulepszenia budynków. Testy zielone, zrzut tartaku poziom 1 i 3.
+- PR #7 — samouczek (6 kroków po obozie). Testy zielone, zrzut kroku o żelazie.
+
+Zostało (nie zaczęte):
+
+- Test na Macu właściciela, demo itch.io, devlog, zrzuty do strony, wideo. Kolejność jest w sekcji „Po samouczku”.
+- Scalanie PR-ów. Nie scalać samodzielnie. Kolejność: #2, potem #4 (północ), potem #3 (audyt), potem #5 → #6 → #7.
+
+Od czego zacząć następnym razem: od testu na Macu (F5), nie od nowego kodu. Gałąź do obejrzenia całości to `cursor/samouczek` (zawiera jedzenie i ulepszenia).
