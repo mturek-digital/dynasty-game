@@ -1723,3 +1723,49 @@ static func fisher_hut(rng: RandomNumberGenerator) -> Dictionary:
 				v[Vector3i(x, 2, z + 10)] = j(rng, Color(0.45, 0.28, 0.15), 0.04)
 	box(v, rng, Vector3i(9, 1, 2), Vector3i(11, 5, 4), Color(0.55, 0.36, 0.20), 0.05)
 	return _ret(v, glow, top, Vector2(2.4, 2.2), Vector3(-0.15, 0, 1.0))
+
+
+## Poziom 2 i 3 budynku produkcyjnego: ta sama chata, plus podmurówka, szyld, a na 3. poziomie komin i chorągiew.
+static func production_level(voxels: Dictionary, glow: Dictionary, level: int) -> Dictionary:
+	var v: Dictionary = voxels.duplicate()
+	var g: Dictionary = glow.duplicate()
+	if level <= 1 or v.is_empty():
+		return {"voxels": v, "glow": g, "smoke": Vector3.ZERO}
+	var min_x := 999
+	var max_x := -999
+	var min_z := 999
+	var max_z := -999
+	var max_y := 0
+	for k in v:
+		min_x = mini(min_x, k.x)
+		max_x = maxi(max_x, k.x)
+		min_z = mini(min_z, k.z)
+		max_z = maxi(max_z, k.z)
+		max_y = maxi(max_y, k.y)
+	var stone := Color(0.55, 0.54, 0.52)
+	for x in range(min_x - 1, max_x + 2):
+		for z in range(min_z - 1, max_z + 2):
+			if x < min_x or x > max_x or z < min_z or z > max_z:
+				v[Vector3i(x, 0, z)] = stone
+	var sx := (min_x + max_x) / 2
+	var sz := max_z + 2
+	for y in range(1, 8):
+		v[Vector3i(sx, y, sz)] = Color(0.45, 0.28, 0.14)
+	v[Vector3i(sx - 1, 7, sz)] = Color(0.90, 0.78, 0.35)
+	v[Vector3i(sx, 7, sz)] = Color(0.95, 0.85, 0.40)
+	v[Vector3i(sx + 1, 7, sz)] = Color(0.90, 0.78, 0.35)
+	var smoke := Vector3.ZERO
+	if level >= 3:
+		var cx := max_x - 1
+		var cz := min_z + 2
+		for y in range(max_y, max_y + 8):
+			v[Vector3i(cx, y, cz)] = Color(0.55, 0.22, 0.16)
+		v[Vector3i(cx, max_y + 8, cz)] = Color(0.28, 0.28, 0.30)
+		g[Vector3i(cx, max_y + 6, cz)] = Color(1.0, 0.45, 0.15)
+		smoke = Vector3(cx, max_y + 8, cz) * 0.1
+		var px := min_x
+		for y in range(max_y - 2, max_y + 10):
+			v[Vector3i(px, y, max_z)] = Color(0.40, 0.26, 0.14)
+		for i in 5:
+			v[Vector3i(px + 1 + i, max_y + 8, max_z)] = Color(0.75, 0.12, 0.12)
+	return {"voxels": v, "glow": g, "smoke": smoke}

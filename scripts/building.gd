@@ -104,6 +104,9 @@ const TRAIT := {
 	Kind.TRAINING_GROUND: 4, Kind.MINE: 0, Kind.CHARCOAL: 4, Kind.SMELTER: 4, Kind.HUNTER: 1, Kind.FISHER: 1,
 }
 const RUSH_OUT := {Kind.MINE: "ore", Kind.HUNTER: "meat", Kind.FISHER: "fish", Kind.SAWMILL: "plank", Kind.QUARRY: "stone", Kind.FARM: "wheat", Kind.WINDMILL: "flour", Kind.BAKERY: "bread", Kind.SMITHY: "weapon", Kind.WOODCUTTER_HUT: "log"}
+## Budynki produkcyjne z poziomami 2 i 3 (wygląd, tempo, drugi pracownik).
+const UPGRADABLE := [Kind.WOODCUTTER_HUT, Kind.SAWMILL, Kind.QUARRY, Kind.FARM, Kind.WINDMILL, Kind.BAKERY, Kind.MINE, Kind.SMELTER, Kind.SMITHY]
+const PROD_UPGRADE := {2: {"plank": 4, "stone": 2}, 3: {"plank": 6, "stone": 4}}
 const FIREPROOF := [Kind.WELL, Kind.TOWER, Kind.QUARRY, Kind.CHURCH, Kind.MINT, Kind.CATHEDRAL, Kind.CASTLE, Kind.MINE, Kind.SMELTER, Kind.TRAINING_GROUND]   # kamień nie płonie
 const BURN_TIME := 28.0          # tyle płonie budynek, zanim spłonie doszczętnie
 const DOUSE_TIME := 9.0          # tyle gaszą go mieszkańcy ze studni w pobliżu           # ile surowca przetwórnia trzyma na zapas
@@ -346,6 +349,13 @@ func tick(delta: float) -> void:
 
 
 ## Zmiana poziomu budynku (dom): nowy model z kostek i dym z nowego komina.
+## Poziom 1 = zwykłe tempo, 2 = szybciej, 3 = wyraźnie szybciej.
+func level_work() -> float:
+	if not (kind in UPGRADABLE):
+		return 1.0
+	return [1.0, 1.25, 1.5][clampi(level, 1, 3) - 1]
+
+
 func set_level(l: int, meshes: Dictionary) -> void:
 	level = l
 	if not meshes.has("levels"):

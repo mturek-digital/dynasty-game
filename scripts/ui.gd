@@ -562,6 +562,10 @@ func _update_info() -> void:
 		lines2.append("Poziom %d/3 – mieszka tu %d osób." % [b.level, main.HOUSE_CAP[b.level - 1]])
 		upgrade_button.visible = b.level < 3
 		upgrade_button.text = "Rozbuduj do poz. %d (%s)" % [b.level + 1, main.upgrade_cost_text(b)]
+	elif b.kind in BuildingScript.UPGRADABLE and b.done:
+		lines2.append("Poziom %d/3 – praca ×%.2f%s." % [b.level, b.level_work(), ", dwóch pracowników" if b.level >= 3 else ""])
+		upgrade_button.visible = b.level < 3
+		upgrade_button.text = "Ulepsz do poz. %d (%s)" % [b.level + 1, main.upgrade_cost_text(b)]
 	assign_button.visible = not ws.is_empty()
 	rush_button.visible = b.done and BuildingScript.RUSH_OUT.has(b.kind)
 	rush_button.disabled = b.rush_cd > 0.0
