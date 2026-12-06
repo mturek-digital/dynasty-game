@@ -49,13 +49,13 @@ Każda nowość to osobny PR, żeby dało się ją przejrzeć osobno. Gałąź u
 
 ## Po samouczku
 
-Nie robić tego w tym zleceniu, tylko zapisać kolejność:
-
 1. Testy na Macu właściciela (Godot 4.7, Cmd+B): jedzenie przez kilka dni, ulepszenie tartaku (czy widać nowy model), samouczek od obozu do dynastii.
-2. Demo na itch.io (build macOS, krótki opis, zrzuty).
-3. Devlog: co doszło od ostatniej wersji, po polsku, bez żargonu.
-4. Zrzuty ekranu do strony i do koncepcji (`concept/`).
-5. Krótkie wideo rozgrywki (dzień w osadzie, głód albo uczta, ulepszony budynek, krok samouczka).
+   **Przygotowane 6.12:** aplikacja `~/coding/Kostkowe Krolestwo.app` i projekt `~/coding/dynasty-game` (main). Czeka na właściciela.
+2. Demo na itch.io — **przygotowane:** tekst strony `docs/itch-strona.md`, build `build/KostkoweKrolestwo.zip` (eksport macOS). Wgranie wymaga konta właściciela na itch.io.
+3. [x] Devlog: `docs/devlog-2026-12-06.md`.
+4. [x] Zrzuty: `docs/zrzuty/01–10`.
+5. [x] Wideo (10 s, dolina i deszcz, z dźwiękiem z gry): `docs/wideo/rozgrywka.mp4`, skrypt `tests/wideo.gd` (Movie Maker).
+6. Po drodze: deszcz dawał zbyt gęstą mgłę (szary obraz) – mgła deszczu i dnia „mgła” zmniejszone w `ambience.gd`.
 
 ## Znane ryzyka
 
