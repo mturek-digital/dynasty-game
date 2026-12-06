@@ -52,9 +52,15 @@ func _box(size: Vector3, pos: Vector3, c: Color) -> MeshInstance3D:
 
 
 func _move(delta: float, to: Vector3, speed: float) -> bool:
+	var final := to
+	if combat and combat.main:
+		to = combat.main.via_bridge(position, to)    # wilki też nie przepłyną strumienia
 	var d := to - position
 	d.y = 0
 	if d.length() < 0.1:
+		if to != final:
+			position = to
+			return false
 		return true
 	var old := position
 	position += d.normalized() * minf(speed * delta, d.length())

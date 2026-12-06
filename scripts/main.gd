@@ -163,7 +163,8 @@ var ghost_ok_mat: StandardMaterial3D
 var ghost_bad_mat: StandardMaterial3D
 # obszary zajęte na stałe (chata startowa z zadaszeniem, magazyn) w metrach
 const STORAGE_POS := Vector3(14.8, 0, 21.6)
-const BLOCKED := [Rect2(8.0, 12.6, 9.2, 5.4), Rect2(12.4, 19.8, 4.8, 3.6), Rect2(8.0, 20.4, 3.4, 2.8)]
+const BLOCKED_ALL := [Rect2(8.0, 12.6, 9.2, 5.4), Rect2(12.4, 19.8, 4.8, 3.6), Rect2(8.0, 20.4, 3.4, 2.8)]
+var BLOCKED: Array = BLOCKED_ALL      # w obozowisku: tylko skład (bez chaty i ogródka)
 
 # --- drogi, tragarze, mieszkańcy ---
 var logistics: Node3D
@@ -191,9 +192,12 @@ func _ready() -> void:
 	add_child(territory)
 	territory.setup(MAP_SIZE, WORLD, 1.0)
 	_setup_environment()
+	WorldGen.camp_start = start_small
+	BLOCKED = [BLOCKED_ALL[1]] if start_small else BLOCKED_ALL
 	add_child(WorldGen.build_terrain(rng))
 	_valley_solids()
-	add_child(WorldGen.build_house(rng))
+	if not start_small:
+		add_child(WorldGen.build_house(rng))   # nowa gra: bez chaty – tylko namioty przy ognisku
 	_spawn_trees()
 
 	log_mesh = VB.build_mesh(WorldGen.log_voxels(rng))
@@ -207,6 +211,8 @@ func _ready() -> void:
 	storage.setup(VB.build_mesh(wh["voxels"]), VB.build_mesh(wh["glow"], VB.glow_material()))
 	storage.position = STORAGE_POS
 	add_child(storage)
+	if start_small:
+		storage.set_built(false, VB.build_mesh(BuildingsGen.stockpile_voxels(rng)))
 
 	stump_mesh = VB.build_mesh(WorldGen.stump_voxels(rng))
 
@@ -236,15 +242,16 @@ func _ready() -> void:
 	territory.add_circle(STORAGE_POS, 14.0)
 	territory.add_circle(HOUSE_CENTER, 12.0)
 
-	for sp in [Vector3(3.0, 0, 26.0), Vector3(5.5, 0, 27.5), Vector3(6.5, 0, 25.2)]:
+	for sp in ([] if start_small else [Vector3(3.0, 0, 26.0), Vector3(5.5, 0, 27.5), Vector3(6.5, 0, 25.2)]):
 		var sh := SheepScript.new()
 		sh.position = sp
 		add_child(sh)
 		sheep.append(sh)
 
 	if start_small:
-		free_people = 1
-	for start in ([Vector3(18.6, 0, 18.4)] if start_small else [Vector3(18.6, 0, 18.4), Vector3(18.9, 0, 17.4)]):
+		free_people = 1      # wolna osadniczka (pomoże przy budowie, zostanie traczką itd.)
+	var starts := [Vector3(17.0, 0, 24.2), Vector3(18.2, 0, 26.6)] if start_small else [Vector3(18.6, 0, 18.4), Vector3(18.9, 0, 17.4)]
+	for start in starts:
 		var cutter := WoodcutterScript.new()
 		cutter.name = "Woodcutter"
 		cutter.main = self
@@ -253,13 +260,17 @@ func _ready() -> void:
 		add_child(cutter)
 		woodcutters.append(cutter)
 
-	for home in ([Vector3(13.6, 0, 17.6)] if start_small else [Vector3(13.6, 0, 17.6), Vector3(14.4, 0, 17.9)]):
+	for home in ([Vector3(15.6, 0, 27.6)] if start_small else [Vector3(13.6, 0, 17.6), Vector3(14.4, 0, 17.9)]):
 		var forester := ForesterScript.new()
 		forester.name = "Forester"
 		forester.main = self
+		if start_small:
+			forester.female = true
+			forester.set_meta("t", "Leśniczka")
 		forester.home = home
 		forester.position = home
-		forester.set_meta("t", "Leśniczy")
+		if not forester.has_meta("t"):
+			forester.set_meta("t", "Leśniczy")
 		add_child(forester)
 		foresters.append(forester)
 
@@ -429,7 +440,7 @@ func _setup_environment() -> void:
 
 func _spawn_trees() -> void:
 	for i in TREE_VARIANTS:
-		tree_meshes.append(VB.build_mesh(WorldGen.oak_voxels(rng)))
+		tree_meshes.append(VB.build_mesh_with_proxy(WorldGen.oak_voxels(rng)))
 	var meshes := tree_meshes
 	var placed: Array[Vector2] = []
 	# lasy: [obszar w kostkach, liczba drzew]
@@ -440,7 +451,7 @@ func _spawn_trees() -> void:
 	# iglasty bór na wyżynie (wschód)
 	var pines: Array[ArrayMesh] = []
 	for i in 4:
-		pines.append(VB.build_mesh(WorldGen.spruce_voxels(rng)))
+		pines.append(VB.build_mesh_with_proxy(WorldGen.spruce_voxels(rng)))
 	pine_meshes = pines
 	_spawn_forest(Rect2i(490, 90, 140, 330), 60, placed, pines)
 	# las na północnym skraju doliny (dawniej góry) – osobne losowanie, żeby nie zmieniać reszty mapy
@@ -672,6 +683,7 @@ func simulate(delta: float) -> void:
 	if dispatch_timer <= 0.0:
 		dispatch_timer = 0.5
 		_dispatch_planks()
+		_sync_idle_people()
 	for i in range(stumps.size() - 1, -1, -1):
 		stumps[i][1] -= delta
 		if stumps[i][1] <= 0.0:
@@ -1172,6 +1184,8 @@ func is_walkable(p: Vector3) -> bool:
 	if Rect2(0, 0, MAP_SIZE, MAP_SIZE).has_point(Vector2(p.x, p.z)):
 		if p.z < 0.3 or p.x < 0.3 or p.x > MAP_SIZE - 0.3 or p.z > MAP_SIZE - 0.3:
 			return false
+		if WorldGen.stream_blocks(p):
+			return false      # strumień tylko przez most
 	elif not world.walkable(p):
 		return false
 	if not territory.inside(p):
@@ -1633,6 +1647,7 @@ static var pending_state = null
 
 ## Stan gry jako słownik (do pliku JSON).
 var loading := false   # true podczas apply_state
+var camp_tents: Array = []
 
 
 ## Klucz mieszkańca do zapisu: jego budynek („b3”) albo droga („r5”), „-” gdy bez przydziału.
@@ -1722,7 +1737,7 @@ func serialize() -> Dictionary:
 		camp.append(st.destroyed)
 	return {
 		"version": 1, "goods": goods, "gold": gold, "level": settlement_level, "renown": renown, "mounted": hero.mounted, "hero_d": hero.to_dict(), "sim": sim.to_dict(), "walls": walls.to_dict(), "war": war.to_dict(), "dyn": dynasty.to_dict(), "story": story.to_dict(), "caves": caves.caves.map(func(c): return c["cleared"]), "prov": world.provinces.map(func(p): return p["owner"]), "hero": [hero.position.x, hero.position.z], "buildings": blds, "roads": rds, "circles": circ, "trees": trs, "rocks": rks,
-		"people": _people_to_list(), "free_people": free_people, "pending_roads": pending_roads.size(), "day": day, "day_time": day_time, "quest": quests.index, "ruins": ruins.map(func(r): return r[2]),
+		"people": _people_to_list(), "warehouse": storage.built, "free_people": free_people, "pending_roads": pending_roads.size(), "day": day, "day_time": day_time, "quest": quests.index, "ruins": ruins.map(func(r): return r[2]),
 		"fog": Marshalls.raw_to_base64(territory.img.save_png_to_buffer()),
 		"combat": {"t": C.t, "next_raid": C.next_raid if C.next_raid != INF else -1.0, "camp_cleared": C.camp_cleared,
 			"camp": camp, "soldiers": C.soldiers.size(), "catapults": C.catapults.size(),
@@ -1823,6 +1838,8 @@ func apply_state(d: Dictionary) -> void:
 	free_people = int(d["free_people"])
 	if d.has("people"):
 		_people_from_list(d["people"])
+	if d.has("warehouse") and bool(d["warehouse"]) != storage.built:
+		storage.set_built(bool(d["warehouse"]), VB.build_mesh(BuildingsGen.stockpile_voxels(rng)))
 	day = int(d.get("day", 1))
 	day_time = float(d.get("day_time", 0.35))
 	quests.index = int(d.get("quest", 0))
@@ -1933,7 +1950,7 @@ func apply_state(d: Dictionary) -> void:
 
 ## Miejsca w domach: 8 na start + 3 w każdym domu (dom poziomu wyższego – więcej).
 func housing() -> int:
-	var cap := 8
+	var cap := 4 if start_small else 8     # obozowisko: 2 namioty po 2 miejsca
 	for b in buildings:
 		if b.done and b.kind == BuildingScript.Kind.HOUSE:
 			cap += HOUSE_CAP[clampi(b.level, 1, 3) - 1]
@@ -2136,6 +2153,56 @@ func assign_best(b: Node3D) -> String:
 
 # ======================= WŁADCA (E1) =======================
 
+# ---------- obozowisko: skład pod gołym niebem → magazyn ----------
+const WAREHOUSE_COST := {"plank": 6, "stone": 4}
+
+
+func can_build_warehouse() -> bool:
+	if storage.built:
+		return false
+	for g in WAREHOUSE_COST:
+		if storage.amount(g) < WAREHOUSE_COST[g]:
+			return false
+	return true
+
+
+## Skład zamienia się w magazyn z dachem (towary zostają na swoich miejscach).
+func build_warehouse() -> bool:
+	if not can_build_warehouse():
+		return false
+	for g in WAREHOUSE_COST:
+		for i in WAREHOUSE_COST[g]:
+			if g == "plank":
+				storage.take_plank()
+			else:
+				storage.take(g)
+	storage.set_built(true)
+	renown += 3
+	notify("Stanął magazyn z dachem – towary są pod dachem (+3 renomy).", Color(0.75, 0.95, 0.65))
+	return true
+
+
+# ---------- wolni mieszkańcy siedzą przy ognisku (widać ich) ----------
+var idle_nodes: Array = []
+
+
+func _sync_idle_people() -> void:
+	var want := mini(free_people, 6) if start_small else 0
+	while idle_nodes.size() > want:
+		idle_nodes.pop_back().queue_free()
+	while idle_nodes.size() < want:
+		var i := idle_nodes.size()
+		var v := VillagerScript.new()
+		v.main = self
+		v.female = i % 2 == 0
+		var a := 2.4 + i * 0.9
+		v.position = CAMPFIRE_POS + Vector3(cos(a) * 1.6, 0, sin(a) * 1.6)
+		add_child(v)
+		v._face(CAMPFIRE_POS)
+		v.set_meta("t", "wolna osadniczka" if v.female else "wolny osadnik")
+		idle_nodes.append(v)
+
+
 ## Władca, ognisko na start i obozowisko wędrowców.
 func _setup_lord() -> void:
 	hero = HeroScript.new()
@@ -2147,10 +2214,21 @@ func _setup_lord() -> void:
 	if start_small:
 		_build_campfire(CAMPFIRE_POS, true)
 		grant_starting_food()
+		_sync_idle_people()
+		# dwa namioty dla czterech osadników – śpią w nich, dopóki nie stanie dom
+		for tp in [[CAMPFIRE_POS + Vector3(-2.6, 0, 0.4), 1.2], [CAMPFIRE_POS + Vector3(1.0, 0, 2.6), -0.4]]:
+			var tn := MeshInstance3D.new()
+			var tv: Dictionary = BuildingsGen.tent_voxels(rng)
+			tn.mesh = VB.build_mesh(tv)
+			tn.position = tp[0]
+			tn.rotation.y = tp[1]
+			add_child(tn)
+			add_voxel_obstacles(tv, tn.transform)
+			camp_tents.append(tn)
 	# obozowisko wędrowców za granicą osady: namiot, ognisko, 2 wędrowców na start
 	for t in trees.duplicate():
 		if Vector2(t.position.x, t.position.z).distance_to(Vector2(VAGRANT_CAMP.x, VAGRANT_CAMP.z)) < 3.5 \
-				or Vector2(t.position.x, t.position.z).distance_to(Vector2(CAMPFIRE_POS.x, CAMPFIRE_POS.z)) < 2.0:
+				or Vector2(t.position.x, t.position.z).distance_to(Vector2(CAMPFIRE_POS.x, CAMPFIRE_POS.z)) < (4.2 if start_small else 2.0):
 			trees.erase(t)
 			t.queue_free()
 	_build_campfire(VAGRANT_CAMP, false)
@@ -2359,6 +2437,8 @@ func ground_y(p: Vector3) -> float:
 		return 0.0
 	if Rect2(0, 0, MAP_SIZE, MAP_SIZE).has_point(Vector2(p.x, p.z)):
 		return 0.0
+	if world.on_bridge(p):
+		return 0.0
 	return world.surface_y(p.x, p.z)
 
 
@@ -2387,6 +2467,8 @@ func hero_walkable(p: Vector3) -> bool:
 			return false
 	if WorldGen.lake_at(int(p.x * 10.0), int(p.z * 10.0)) == 1:
 		return false
+	if WorldGen.stream_blocks(p):
+		return false          # strumień tylko przez most
 	return true
 
 
@@ -2663,8 +2745,85 @@ func owned_provinces() -> int:
 
 func in_river(p: Vector3) -> bool:
 	if Rect2(0, 0, MAP_SIZE, MAP_SIZE).has_point(Vector2(p.x, p.z)):
-		return WorldGen.is_stream_m(p)
+		return false        # strumień doliny: tylko most (brodzić nie można)
 	return world != null and world.is_river(p)
+
+
+# ---------- strumień doliny: przejście tylko przez most (albo dookoła źródła na północy) ----------
+
+## -1 = zachodni brzeg strumienia, 1 = wschodni, 0 = poza strumieniem (na północ od źródła albo poza doliną).
+func stream_side(p: Vector3) -> int:
+	if p.z < 6.3 or p.z > MAP_SIZE or p.x < 0.0 or p.x > MAP_SIZE:
+		return 0
+	return -1 if p.x * 10.0 < WorldGen.stream_center(int(p.z * 10.0)) else 1
+
+
+## Najbliższy punkt na drodze do celu za strumieniem: wejście na most, drugi koniec mostu
+## albo obejście źródła na północy. Gdy nie trzeba przechodzić – sam cel.
+func via_bridge(from: Vector3, to: Vector3) -> Vector3:
+	var sf := stream_side(from)
+	var st := stream_side(to)
+	var br := WorldGen.bridge_rect_m()
+	var bz := br.get_center().y
+	var west := Vector3(br.position.x - 0.2, 0, bz)
+	var east := Vector3(br.end.x + 0.2, 0, bz)
+	var sc := WorldGen.stream_center(WorldGen.STREAM_START_Z) / 10.0
+	# na moście: idź do końca po stronie celu (nie schodź z pomostu bokiem)
+	var fv := Vector2(from.x, from.z)
+	if br.grow(0.4).has_point(Vector2(to.x, to.z)) and br.grow(0.4).has_point(fv):
+		return to           # cel jest na samym moście
+	if br.has_point(fv):
+		if st != 0:
+			return east if st == 1 else west
+		return east if to.x > from.x else west
+	if br.grow(0.3).has_point(fv) and st != 0 and sf != st:
+		return east if st == 1 else west
+	# na północ od źródła: najpierw obejdź źródło po stronie celu
+	if sf == 0 and st != 0 and from.z < 6.3 and Rect2(-2, -2, MAP_SIZE + 4, MAP_SIZE + 4).has_point(Vector2(from.x, from.z)):
+		var fs := -1 if from.x < sc else 1
+		var corner := Vector3(sc + 1.0 * st, 0, 5.4)
+		if fs != st and from.distance_to(corner) > 0.05:
+			return corner
+		return to
+	# cel na północ od źródła, a idziemy z doliny: wyjdź na północ po swojej stronie
+	if st == 0 and sf != 0 and to.z < 6.3 and to.x > -2.0 and to.x < MAP_SIZE + 2.0:
+		var ts := -1 if to.x < sc else 1
+		if ts != sf:
+			return Vector3(sc + 1.0 * sf, 0, 5.4)
+		return to
+	if sf == 0 or st == 0 or sf == st:
+		return _along_bank(from, to, sf)
+	var near_end := west if sf == -1 else east
+	var far_end := east if sf == -1 else west
+	var up := Vector3(sc + 1.0 * sf, 0, 5.4)
+	var by_bridge := from.distance_to(near_end) + near_end.distance_to(far_end) + far_end.distance_to(to)
+	var by_spring := from.distance_to(up) + 2.0 + Vector3(sc + 1.0 * st, 0, 5.4).distance_to(to)
+	if by_spring < by_bridge:
+		return _along_bank(from, up, sf)
+	return _along_bank(from, near_end, sf)
+
+
+## Strumień się wije: gdy prosta droga do celu zahacza o wodę, idź brzegiem (1,2 m od nurtu).
+func _along_bank(from: Vector3, to: Vector3, side: int) -> Vector3:
+	if side == 0:
+		return to
+	var d := Vector2(to.x - from.x, to.z - from.z)
+	var n := int(minf(d.length(), 6.0) / 0.25)
+	var clear := true
+	for i in range(1, n + 1):
+		var p := from + Vector3(d.x, 0, d.y).normalized() * (i * 0.25)
+		if p.z >= 6.3 and (WorldGen.is_stream_m(p) or stream_side(p) != side):
+			clear = false
+			break
+	if clear:
+		return to
+	var z2 := from.z + clampf(to.z - from.z, -1.2, 1.2)
+	var x2 := WorldGen.stream_center(int(z2 * 10.0)) / 10.0 + side * 1.2
+	if side == 1:
+		x2 = maxf(x2, from.x if absf(to.z - from.z) > 1.2 else x2)
+	else:
+		x2 = minf(x2, from.x if absf(to.z - from.z) > 1.2 else x2)
+	return Vector3(x2, 0, z2)
 
 
 # ======================= JASKINIE I WŁADCA (E4) =======================

@@ -264,10 +264,25 @@ func walkable(p: Vector3) -> bool:
 	if not WORLD.grow(-1.0).has_point(Vector2(p.x, p.z)):
 		return false
 	var s := sample(p.x, p.z)
-	return s.x == T.LAND or s.x == T.BEACH or s.x == T.RIVER or s.x == T.SWAMP
+	if s.x == T.RIVER:
+		return on_bridge(p)     # rzeka tylko mostem
+	return s.x == T.LAND or s.x == T.BEACH or s.x == T.SWAMP
+
+
+## Mosty na rzekach świata (Rect2 w metrach) – z kawałków, które są wczytane.
+var bridges := {}            # Vector2i -> Array[Rect2]
+
+
+func on_bridge(p: Vector3) -> bool:
+	for r in bridges.get(key_of(p), []):
+		if (r as Rect2).has_point(Vector2(p.x, p.z)):
+			return true
+	return false
 
 
 func is_river(p: Vector3) -> bool:
+	if on_bridge(p):
+		return false
 	var t := sample(p.x, p.z).x
 	return t == T.RIVER or t == T.SWAMP     # bagno też spowalnia
 
@@ -384,6 +399,13 @@ func _build(k: Vector2i) -> void:
 				cols[i] = color_for(s, x, z, rng)
 	var md := VB.MeshData.new()
 	var side := [0, 1, 4, 5]
+	# górne ściany: scalone płaty, kolor z tekstury (ten sam wygląd, dużo mniej trójkątów)
+	VB.greedy_tops(md, N, N, hts, M, M + 1, skip, CELL)
+	var cimg := Image.create(N, N, false, Image.FORMAT_RGB8)
+	for zi in N:
+		for xi in N:
+			cimg.set_pixel(xi, zi, cols[zi * N + xi])
+	cimg.generate_mipmaps()
 	for zi in N:
 		for xi in N:
 			var i := zi * N + xi
@@ -391,8 +413,6 @@ func _build(k: Vector2i) -> void:
 				continue
 			var h := hts[(zi + 1) * M + xi + 1]
 			var c := cols[i]
-			var org := Vector3(xi * CELL, h - 1, zi * CELL)
-			md.quad(org, VB.FACE_CORNERS[2], Vector3.UP, c, Vector3(CELL, 1, CELL))
 			for f in side:
 				var fi: int = f
 				var dir: Vector3i = VB.FACE_DIRS[fi]
@@ -515,7 +535,8 @@ func _build(k: Vector2i) -> void:
 			var i := (tz * 10 + 5) * N + tx * 10 + 5
 			thumb.set_pixel(tx, tz, cols[i])
 	mutex.lock()
-	results[k] = {"verts": md.verts, "norms": md.norms, "cols": md.cols, "idx": md.idx, "decor": decor, "trees": trees, "thumb": thumb, "boulders": boulders}
+	var brs := _make_bridges(k, o, types, hts, M, decor)
+	results[k] = {"verts": md.verts, "norms": md.norms, "cols": md.cols, "idx": md.idx, "decor": decor, "trees": trees, "thumb": thumb, "boulders": boulders, "bridges": brs, "cimg": cimg}
 	mutex.unlock()
 
 
@@ -549,7 +570,10 @@ func _attach(k: Vector2i, r: Dictionary) -> void:
 		arrays[Mesh.ARRAY_COLOR] = r["cols"]
 		arrays[Mesh.ARRAY_INDEX] = r["idx"]
 		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-		m.surface_set_material(0, VB.material())
+		if r.has("cimg"):
+			m.surface_set_material(0, VB.cell_material(ImageTexture.create_from_image(r["cimg"]), Rect2(o, Vector2(CHUNK, CHUNK))))
+		else:
+			m.surface_set_material(0, VB.material())
 	mi.mesh = m
 	node.add_child(mi)
 	if not r["decor"].is_empty():
@@ -559,6 +583,7 @@ func _attach(k: Vector2i, r: Dictionary) -> void:
 		node.add_child(dm)
 	# drzewa: jeden MultiMesh na odmianę
 	var groups := {}
+	bridges[k] = r.get("bridges", [])
 	if main:
 		main.begin_chunk_solids(k)
 		for bp in r.get("boulders", PackedVector2Array()):
@@ -588,12 +613,81 @@ func _attach(k: Vector2i, r: Dictionary) -> void:
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
 		node.add_child(mmi)
+		if VB.proxies.has(mm.mesh):
+			# cień drzew z uproszczonych brył – ta sama rozstawa, dużo mniej trójkątów w przebiegu cieni
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var sm := MultiMesh.new()
+			sm.transform_format = MultiMesh.TRANSFORM_3D
+			sm.mesh = VB.proxies[mm.mesh]
+			sm.instance_count = mm.instance_count
+			for i in mm.instance_count:
+				sm.set_instance_transform(i, mm.get_instance_transform(i))
+			var smi := MultiMeshInstance3D.new()
+			smi.multimesh = sm
+			smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			node.add_child(smi)
 	add_child(node)
 	chunks[k] = node
 	thumbs[k] = r["thumb"]
 	_spawn_settlements(k)
 	if main:
 		main.end_chunk_solids()
+
+
+## Mosty: co drugi kawałek szuka rzeki przecinającej jego środkową linię (wzdłuż x i wzdłuż z)
+## i kładzie nad nią drewniany most z barierkami. Zwraca prostokąty pomostów (metry).
+func _make_bridges(k: Vector2i, o: Vector2, types: PackedByteArray, hts: PackedInt32Array, M: int, decor: Dictionary) -> Array:
+	var out := []
+	if (k.x + k.y) % 2 != 0:
+		return out
+	var mid := N / 2
+	for along_x in [true, false]:
+		var start := -1
+		for i in N:
+			var xi: int = i if along_x else mid
+			var zi: int = mid if along_x else i
+			var t: int = types[(zi + 1) * M + xi + 1]
+			if t == T.RIVER:
+				if start < 0:
+					start = i
+			elif start >= 0:
+				var end := i - 1
+				var length := end - start + 1
+				var ok: bool = start > 2 and length >= 2 and length <= 60 and (t == T.LAND or t == T.BEACH)
+				if ok:
+					var xi0: int = start if along_x else mid
+					var zi0: int = mid if along_x else start
+					var before: int = types[(zi0 + 1 - (0 if along_x else 1)) * M + xi0 + 1 - (1 if along_x else 0)]
+					ok = before == T.LAND or before == T.BEACH
+				if ok:
+					out.append(_bridge_voxels(o, along_x, start - 2, end + 2, mid, decor))
+					break
+				start = -1
+	return out
+
+
+func _bridge_voxels(o: Vector2, along_x: bool, a: int, b: int, mid: int, decor: Dictionary) -> Rect2:
+	var plank := Color(0.55, 0.38, 0.22)
+	var dark := Color(0.40, 0.27, 0.15)
+	var w0 := (mid - 2) * CELL
+	var w1 := (mid + 3) * CELL - 1
+	for u in range(a * CELL, (b + 1) * CELL):
+		for w in range(w0, w1 + 1):
+			var c := plank if (u / 2) % 2 == 0 else plank.darkened(0.08)
+			var key := Vector3i(u, BASE, w) if along_x else Vector3i(w, BASE, u)
+			decor[key] = c
+			if w == w0 or w == w1:
+				var post := (u % 6 == 0)
+				for y in range(BASE + 1, BASE + (5 if post else 1) + 1):
+					var kk := Vector3i(u, y, w) if along_x else Vector3i(w, y, u)
+					decor[kk] = dark if post else plank
+				var rk := Vector3i(u, BASE + 4, w) if along_x else Vector3i(w, BASE + 4, u)
+				decor[rk] = dark
+	var p0 := Vector2(a * CELL * 0.1, (mid - 2) * CELL * 0.1)
+	var sz := Vector2((b - a + 1) * CELL * 0.1, 5 * CELL * 0.1)
+	if along_x:
+		return Rect2(o + p0 + Vector2(0, 0.15), sz - Vector2(0, 0.3))
+	return Rect2(o + Vector2(p0.y + 0.15, p0.x), Vector2(sz.y - 0.3, sz.x))
 
 
 func _wanted(center: Vector3, radius: float) -> Array:
@@ -659,6 +753,7 @@ func update(center: Vector3, radius: float) -> void:
 		if cc.distance_to(Vector2(center.x, center.z)) > radius + CHUNK * 1.5:
 			if main:
 				main.clear_chunk_solids(k)
+			bridges.erase(k)
 			chunks[k].queue_free()
 			chunks.erase(k)
 			for pi in village_nodes.keys():
