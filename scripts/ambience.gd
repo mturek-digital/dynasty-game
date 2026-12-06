@@ -237,7 +237,7 @@ func fog_amount() -> float:
 	var dawn := 0.0
 	if fog_morning:
 		dawn = 1.0 - smoothstep(0.0, 0.08, absf(t - 0.26))
-	return maxf(dawn, 1.0 if weather == Weather.FOG else (0.35 if raining() else 0.0))
+	return maxf(dawn, 1.0 if weather == Weather.FOG else (0.12 if raining() else 0.0))
 
 
 ## Wygląd i dźwięk co klatkę (po _apply_daylight).
@@ -260,7 +260,7 @@ func frame_tick(delta: float) -> void:
 	main.env.fog_enabled = f > 0.02
 	if main.env.fog_enabled:
 		main.env.fog_light_color = Color(0.80, 0.83, 0.88)
-		main.env.fog_density = 0.004 + 0.016 * f
+		main.env.fog_density = 0.003 + 0.010 * f
 	if rain and main.rig:
 		rain.emitting = raining() and main.season() != 3
 	# ptaki w dzień, wiosną i latem
