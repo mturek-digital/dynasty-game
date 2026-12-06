@@ -137,6 +137,10 @@ var snowfall: CPUParticles3D
 var burned := 0
 # --- miasto (mechaniki w stylu Fallout Shelter) ---
 var city_mode := true            # towary w granicach bez dróg, cechy, zadowolenie, przyrost
+var hunger_days := 0             # kolejne doby bez pełnego posiłku
+var food_variety := 0            # ile rodzajów jedzenia zjedzono ostatniej doby (0–3)
+var fed_day := 1                 # numer doby, w której podano ostatni posiłek
+var last_meal := {"bread": 0, "meat": 0, "fish": 0}
 var city_t := 0.0
 var growth_t := 0.0
 var births_t := 0.0
@@ -678,6 +682,8 @@ func simulate(delta: float) -> void:
 	if day_time >= 1.0:
 		day_time -= 1.0
 		day += 1
+		if city_mode and fed_day < day:
+			_serve_meal()
 		if dynasty and (day - 1) % year_days == 0:
 			dynasty.new_year()
 		var tax := population()
@@ -1716,6 +1722,7 @@ func serialize() -> Dictionary:
 			"rally": [C.rally.x, C.rally.z], "kills": C.kills, "stolen": C.stolen, "dens": C.dens_spawned},
 		"city": city.to_dict() if city else {},
 		"weather": ambience.to_dict() if ambience else {},
+		"hunger": hunger_days, "variety": food_variety, "fed_day": fed_day,
 	}
 
 
@@ -1903,6 +1910,9 @@ func apply_state(d: Dictionary) -> void:
 		city.from_dict(d["city"])
 	if ambience and d.has("weather"):
 		ambience.from_dict(d["weather"])
+	hunger_days = int(d.get("hunger", 0))
+	food_variety = int(d.get("variety", 0))
+	fed_day = int(d.get("fed_day", day))
 	loading = false
 	ui = quiet
 	notify("Gra wczytana.", Color(0.75, 0.95, 0.65))
@@ -1932,6 +1942,53 @@ func _role_trait(v) -> int:
 	return 4
 
 
+## Chleb, mięso i ryby w magazynie.
+func food_stock() -> int:
+	return storage.amount("bread") + storage.amount("meat") + storage.amount("fish")
+
+
+## Na ile pełnych dób starczy jedzenia przy obecnej liczbie ludzi (1 porcja na osobę).
+func food_days_left() -> int:
+	var pop := maxi(population(), 1)
+	return int(food_stock() / float(pop))
+
+
+## Trzech osadników przy ognisku dostaje zapas, żeby pierwsze minuty nie były głodem.
+func grant_starting_food() -> void:
+	if not start_small:
+		return
+	for _i in 16:
+		storage.receive("bread")
+
+
+## Raz na dobę: każdy mieszkaniec zjada jedną porcję (najpierw chleb, potem mięso, potem ryby).
+func _serve_meal() -> void:
+	var need := population()
+	fed_day = day
+	if need <= 0:
+		return
+	var got := 0
+	var types := 0
+	for g in ["bread", "meat", "fish"]:
+		var n := 0
+		while got < need and storage.take(g):
+			n += 1
+			got += 1
+		last_meal[g] = n
+		if n > 0:
+			types += 1
+	food_variety = types
+	if got >= need:
+		hunger_days = 0
+		return
+	hunger_days += 1
+	if hunger_days >= 4 and free_people > 0:
+		free_people -= 1
+		notify("Głodny mieszkaniec odszedł z osady. Potrzeba chleba, mięsa albo ryb.", Color(1.0, 0.5, 0.4))
+	elif ui:
+		notify("Nie starczyło jedzenia dla wszystkich (%d z %d porcji)." % [got, need], Color(1.0, 0.7, 0.4))
+
+
 ## Co 3 s: zadowolenie każdego mieszkańca dąży do celu zależnego od warunków w mieście.
 func _city_tick(delta: float) -> void:
 	recent_deaths = maxf(recent_deaths - delta / 120.0, 0.0)
@@ -1942,16 +1999,21 @@ func _city_tick(delta: float) -> void:
 	var pop := population()
 	var reasons := []
 	var base := 50.0
-	var bread: int = storage.amount("bread") + storage.amount("meat") + storage.amount("fish")
-	if bread >= maxi(pop / 4, 1):
+	if hunger_days >= 3:
+		base -= 18.0
+		reasons.append("−18 głód (od %d dni)" % hunger_days)
+	elif hunger_days >= 2:
+		base -= 10.0
+		reasons.append("−10 głód")
+	elif food_variety >= 2:
 		base += 15.0
-		reasons.append("+15 dość jedzenia (chleb, mięso, ryby)")
-		if storage.amount("bread") > 0 and storage.amount("meat") + storage.amount("fish") > 0:
-			base += 5.0
-			reasons.append("+5 urozmaicone jedzenie")
-	elif bread == 0 and day > 2:
-		base -= 15.0
-		reasons.append("−15 brak jedzenia")
+		reasons.append("+15 urozmaicone jedzenie (chleb oraz mięso albo ryby)")
+	elif food_variety == 1 or food_stock() >= pop:
+		base += 10.0
+		reasons.append("+10 jest co jeść")
+	elif day > 2 and food_stock() == 0:
+		base -= 8.0
+		reasons.append("−8 pusty spichlerz")
 	if pop <= housing():
 		base += 10.0
 		reasons.append("+10 każdy ma dach nad głową")
@@ -2014,7 +2076,8 @@ func _city_tick(delta: float) -> void:
 	happiness = total / maxf(n, 1)
 	# przyrost: przybysze, gdy miasto zadowolone i są wolne miejsca
 	growth_t += 3.0
-	if happiness >= 60.0 and pop < housing() and growth_t >= 60.0:
+	var fed_enough := hunger_days < 2
+	if fed_enough and happiness >= 60.0 and pop < housing() and growth_t >= 60.0:
 		growth_t = 0.0
 		free_people += 1
 		_assign_pending_roads()
@@ -2022,7 +2085,7 @@ func _city_tick(delta: float) -> void:
 	# dzieci w domach przy dużym zadowoleniu
 	births_t += 3.0
 	var houses := buildings.filter(func(b): return b.done and b.kind == BuildingScript.Kind.HOUSE).size()
-	if houses > 0 and happiness >= 70.0 and pop < housing() and births_t >= 180.0 / houses:
+	if fed_enough and houses > 0 and happiness >= 70.0 and pop < housing() and births_t >= 180.0 / houses:
 		births_t = 0.0
 		free_people += 1
 		notify("W jednym z domów urodziło się dziecko. Ludność rośnie!", Color(0.95, 0.85, 0.40))
@@ -2073,6 +2136,7 @@ func _setup_lord() -> void:
 	territory.reveal(hero.position, 6.0)
 	if start_small:
 		_build_campfire(CAMPFIRE_POS, true)
+		grant_starting_food()
 	# obozowisko wędrowców za granicą osady: namiot, ognisko, 2 wędrowców na start
 	for t in trees.duplicate():
 		if Vector2(t.position.x, t.position.z).distance_to(Vector2(VAGRANT_CAMP.x, VAGRANT_CAMP.z)) < 3.5 \

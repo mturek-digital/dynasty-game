@@ -1751,6 +1751,69 @@ func _review_fixes() -> void:
 	else:
 		if FileAccess.file_exists(cfg):
 			DirAccess.remove_absolute(cfg)
+	_food_tests()
+
+
+## Jedzenie: porcja na osobę raz na dobę, głód, zapis.
+func _food_tests() -> void:
+	main.city_mode = true
+	var pop: int = main.population()
+	# wyczyść jedzenie
+	while main.storage.take("bread"):
+		pass
+	while main.storage.take("meat"):
+		pass
+	while main.storage.take("fish"):
+		pass
+	for i in maxi(pop - 2, 0):
+		main.storage.receive("bread")
+	for i in mini(2, pop):
+		main.storage.receive("meat")
+	main.hunger_days = 0
+	main.day = 5
+	main._serve_meal()
+	check(main.storage.amount("bread") == 0 and main.storage.amount("meat") == 0 and main.food_variety == 2 and main.hunger_days == 0, "posiłek: porcja na osobę, chleb i mięso dają urozmaicenie")
+	main._city_tick(3.1)
+	var varied := false
+	for r in main.happy_reasons:
+		if "urozmaicone" in str(r):
+			varied = true
+	check(varied, "urozmaicone jedzenie podnosi zadowolenie")
+	main.hunger_days = 0
+	main._serve_meal()
+	main._serve_meal()
+	check(main.hunger_days == 2, "dwie doby bez jedzenia to głód (%d)" % main.hunger_days)
+	var pop_h: int = main.population()
+	main.happiness = 90.0
+	for v in main.all_villagers():
+		v.happy = 90.0
+	main.growth_t = 100.0
+	main._city_tick(3.1)
+	check(main.population() == pop_h, "przy głodzie miasto nie rośnie")
+	var free0: int = main.free_people
+	main.hunger_days = 3
+	main._serve_meal()
+	check(main.hunger_days >= 4 and main.free_people == free0 - 1, "skrajny głód: mieszkaniec odchodzi")
+	check(main.food_days_left() == 0, "pasek: zapas na 0 dni")
+	for i in pop * 3:
+		main.storage.receive("fish")
+	check(main.food_days_left() == 3, "pasek: zapas na 3 dni")
+	main.ui.refresh()
+	check(main.ui.people_label.text.contains("3 dni"), "interfejs pokazuje zapas jedzenia")
+	check(main.ui.warn_label.text.contains("Głód"), "interfejs ostrzega o głodzie")
+	var data: Dictionary = main.serialize()
+	check(int(data["hunger"]) == main.hunger_days and int(data["fed_day"]) == main.fed_day, "zapis pamięta głód i dobę posiłku")
+	var mfood = load("res://main.tscn").instantiate()
+	root.add_child(mfood)
+	mfood.combat.enabled = false
+	mfood.apply_state(JSON.parse_string(JSON.stringify(data)))
+	check(mfood.hunger_days == main.hunger_days and mfood.fed_day == main.fed_day and mfood.food_variety == 0, "wczytanie przywraca głód (urozmaicenie z ostatniego pustego posiłku)")
+	mfood.free()
+	var before: int = main.storage.amount("bread")
+	MainScript.start_small = true
+	main.grant_starting_food()
+	check(main.storage.amount("bread") == before + 16, "trzej osadnicy dostają zapas chleba na kilka dni")
+	MainScript.start_small = false
 
 
 ## Gotowy budynek od razu (bez placu budowy) – do testów rozbudowy.
