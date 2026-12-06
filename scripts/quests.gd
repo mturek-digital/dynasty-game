@@ -27,7 +27,7 @@ func setup(main_ref: Node) -> void:
 		["Wyszkol 4 żołnierzy.", func(): return main.combat.soldiers.size() >= 4, {"plank": 4, "stone": 2}],
 		["Zniszcz obóz bandytów na wschodzie (katapulta + „Atakuj obóz”).", func(): return main.combat.camp_cleared, {"people": 4}],
 		["Zgromadź jedzenie na co najmniej jeden dzień (chleb, mięso albo ryby).", func(): return main.food_days_left() >= 1, {"plank": 2}],
-		["Zbuduj kopalnię, węglarnię, hutę i kuźnię.", func(): return _built(K.MINE) and _built(K.CHARCOAL) and _built(K.SMELTER) and _built(K.SMITHY), {"stone": 3}],
+		["Zbuduj kopalnię, węglarnię, hutę i kuźnię (huta od poziomu Wieś).", func(): return _built(K.MINE) and _built(K.CHARCOAL) and _built(K.SMELTER) and _built(K.SMITHY), {"stone": 3}],
 		["Ulepsz dowolny budynek produkcyjny do poziomu 2 (kliknij budynek → „Ulepsz”).", func(): return _upgraded(), {"plank": 2}],
 		["Oczyść jaskinię: wejdź i pokonaj potwory.", func(): return _cave_cleared(), {"stone": 2}],
 		["Postaw mur i wytnij w nim bramę.", func(): return main.walls.segs.size() > 0 and main.walls.has_gate(), {"plank": 2}],

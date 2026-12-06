@@ -257,14 +257,13 @@ func in_home(x: float, z: float) -> bool:
 	return HOME.has_point(Vector2(x, z))
 
 
-## Czy można tu chodzić (poza doliną): bez gór, jezior i progów skalnych; rzeki brodem (wolniej).
-## Niski próg (LAND powyżej równiny) też blokuje – władca zostaje na y = 0 i wszedłby w bryłę.
+## Czy można tu chodzić (poza doliną): bez gór i jezior; rzeki brodem (wolniej).
+## Wyższy teren (pagórki, progi skalne) jest dostępny – władca idzie po zboczu (main.ground_y),
+## a zbyt wysoki stopień zatrzymuje go w hero.gd (różnica wysokości > 0,85 m).
 func walkable(p: Vector3) -> bool:
 	if not WORLD.grow(-1.0).has_point(Vector2(p.x, p.z)):
 		return false
 	var s := sample(p.x, p.z)
-	if s.y > BASE:
-		return false
 	return s.x == T.LAND or s.x == T.BEACH or s.x == T.RIVER or s.x == T.SWAMP
 
 

@@ -81,6 +81,9 @@ Zrobione:
 Zostało (nie zaczęte):
 
 - Test na Macu właściciela, demo itch.io, devlog, zrzuty do strony, wideo. Kolejność jest w sekcji „Po samouczku”.
-- Scalanie PR-ów. Nie scalać samodzielnie. Kolejność: #2, potem #4 (północ), potem #3 (audyt), potem #5 → #6 → #7.
+- ~~Scalanie PR-ów~~ — ZROBIONE 6.12 wieczorem na prośbę właściciela: #2, #5, #6, #7, #3, #4 są w `main`.
+  Po scaleniu (gałąź `po-scaleniu`): `world_chunks.walkable` znów wpuszcza na wyższy teren (władca chodzi po zboczach z PR #4),
+  test progu skalnego sprawdza, że władca stoi na wierzchu; w testach pogoda stała (deszcz gasił pożar w teście pożaru);
+  zadanie żelaza mówi „huta od poziomu Wieś”. 403 testy zielone.
 
 Od czego zacząć następnym razem: od testu na Macu (F5), nie od nowego kodu. Gałąź do obejrzenia całości to `cursor/samouczek` (zawiera jedzenie i ulepszenia).
