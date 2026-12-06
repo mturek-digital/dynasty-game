@@ -160,7 +160,7 @@ static func build_terrain(rng: RandomNumberGenerator) -> Node3D:
 			var h := BASE
 			var n := noise.get_noise_2d(float(x), float(z))
 			var c := jitter(rng, grass, 0.03).lerp(grass_light, smoothstep(-0.1, 0.35, n) * 0.85)
-			var be := 0.0   # bez gór na północy doliny (decyzja właściciela)
+			var be := 0.0   # dolina zostaje płaska; pagórki zaczynają się za jej północnym brzegiem (world_chunks._north schodzi tam do 0)
 			if be > 0.0:
 				h = BASE + int(be)
 				var e := h - BASE

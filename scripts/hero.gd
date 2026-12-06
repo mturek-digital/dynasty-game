@@ -201,6 +201,13 @@ func _build_ring() -> void:
 	add_child(ring)
 
 
+## Krok po gruncie: bez ściany i bez skoku wyższego niż dwa tarasy (0,8 m).
+func _step_ok(target: Vector3) -> bool:
+	if not main.hero_walkable(target):
+		return false
+	return absf(main.ground_y(target) - position.y) <= 0.85
+
+
 ## Ruch władcy. dir = kierunek z klawiszy (x w prawo, y w dół ekranu), cam_yaw = obrót kamery.
 func control(delta: float, dir: Vector2, run: bool, cam_yaw: float) -> void:
 	moving = dir != Vector2.ZERO
@@ -213,17 +220,18 @@ func control(delta: float, dir: Vector2, run: bool, cam_yaw: float) -> void:
 		sp *= 0.45   # brodzenie w strumieniu
 	var step := world * sp * delta
 	var target := position + step
-	if not main.hero_walkable(target):
-		# ślizg wzdłuż przeszkody
+	if not _step_ok(target):
+		# ślizg wzdłuż przeszkody albo zbyt stromego progu
 		var tx := position + Vector3(step.x, 0, 0)
 		var tz := position + Vector3(0, 0, step.z)
-		if main.hero_walkable(tx):
+		if _step_ok(tx):
 			target = tx
-		elif main.hero_walkable(tz):
+		elif _step_ok(tz):
 			target = tz
 		else:
 			_animate_rest()
 			return
+	target.y = main.ground_y(target)
 	_face(target)
 	position = target
 	var old_phase := walk_phase

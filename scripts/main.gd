@@ -2353,6 +2353,15 @@ func _hits_solid(v: Vector2) -> bool:
 	return false
 
 
+## Wysokość gruntu pod stopami (m). W dolinie łąka jest na 0; poza nią – powierzchnia terenu.
+func ground_y(p: Vector3) -> float:
+	if in_cave or world == null:
+		return 0.0
+	if Rect2(0, 0, MAP_SIZE, MAP_SIZE).has_point(Vector2(p.x, p.z)):
+		return 0.0
+	return world.surface_y(p.x, p.z)
+
+
 func hero_walkable(p: Vector3) -> bool:
 	var v := Vector2(p.x, p.z)
 	if in_cave:
