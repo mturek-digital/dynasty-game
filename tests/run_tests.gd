@@ -120,6 +120,7 @@ func _scene_tests() -> void:
 	main.city_mode = false           # stare testy: logistyka drogami; tryb miasta testowany w sekcji 16
 	main.range_limit = false         # zasięg władcy testowany w sekcji 17
 	main.spark_t = 1.0e9             # losowe iskry z pieców wyłączone (pożary testowane osobno)
+	main.ambience.weather_t = 1.0e9  # pogoda stała (deszcz gasi pożary – testowany osobno)
 	main.gates = false               # blokady poziomem osady testowane w sekcji 18
 	main.sim.event_t = INF           # losowe wydarzenia wywoływane ręcznie w sekcji 21
 	# 3. Cała scena: drwal dostarcza kłody do magazynu
@@ -1674,11 +1675,12 @@ func _review_fixes() -> void:
 			var s: Vector2i = W.sample(float(x), float(z))
 			if s.x == W.T.LAND and s.y > W.BASE:
 				rock_at = Vector3(x, 0, z)
-				found_rock = not W.walkable(rock_at) and not main.hero_walkable(rock_at)
+				# po scaleniu pagórków (PR #4): władca wchodzi na niski próg i stoi na jego wierzchu
+				found_rock = W.walkable(rock_at) and main.ground_y(rock_at) > 0.05
 				break
 		if found_rock:
 			break
-	check(found_rock, "niski próg skalny blokuje władcę (%.0f, %.0f)" % [rock_at.x, rock_at.z])
+	check(found_rock, "władca wchodzi na niski próg skalny i stoi na wierzchu (%.0f, %.0f)" % [rock_at.x, rock_at.z])
 	var ck := Vector2i(77, 77)
 	var solids0: int = main.solid_cells.size()
 	main.begin_chunk_solids(ck)
