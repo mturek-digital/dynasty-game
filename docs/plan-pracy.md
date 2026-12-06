@@ -45,7 +45,7 @@ Każda nowość to osobny PR, żeby dało się ją przejrzeć osobno. Gałąź u
 - [x] Ten plik planu na `poprawki-z-recenzji`.
 - [x] Jedzenie (gałąź `cursor/jedzenie`, PR #5): mieszkańcy zjadają chleb, mięso i ryby (raz na dobę, porcja na osobę). Różnorodność podnosi zadowolenie. Brak jedzenia = głód (spadek zadowolenia, brak przyrostu, w skrajnym przypadku odejście). Pasek: zapas na ile dni i ostrzeżenie. Zapis i wczytanie. Startowa osada ma zapas na kilka dni. Testy, zrzuty przed/po, PR draft.
 - [x] Ulepszenia (gałąź `cursor/ulepszenia`, PR #6): poziomy 2 i 3 dla: chaty drwala, tartaku, kamieniołomu, farmy, młyna, piekarni, kopalni, huty, kuźni. Koszt w surowcach, wyższa wydajność albo drugi pracownik, inny wygląd z kostek. Zapis. Testy, zrzuty, PR draft.
-- [ ] Samouczek po obozie bandytów: jedzenie, żelazo (kopalnia, węglarz, huta, kuźnia), ulepszenie budynku, jaskinia, mury, dynastia. Krótkie teksty po polsku. Testy, zrzut, PR draft.
+- [x] Samouczek (gałąź `cursor/samouczek`, PR #7): po obozie bandytów: jedzenie, żelazo (kopalnia, węglarz, huta, kuźnia), ulepszenie budynku, jaskinia, mury, dynastia. Krótkie teksty po polsku. Testy, zrzut, PR draft.
 
 ## Po samouczku
 
@@ -67,10 +67,20 @@ Nie robić tego w tym zleceniu, tylko zapisać kolejność:
 - Budowa kawałka świata nadal może iść równolegle z ruchem władcy. Mapa M już korzysta z kopii danych.
 - Zrzuty w tym środowisku są headless. Jeśli obraz wyjdzie pusty, w opisie PR będzie napisane, czego nie dało się pokazać, i komenda do powtórzenia na Macu.
 
-## Od czego zacząć, gdy praca stanie
+## STOP-LIMIT (6 grudnia 2026, wieczór)
 
-1. Sprawdź, które checkboxy powyżej są odhaczone i który PR jest otwarty (draft).
-2. Jeśli jedzenie nie jest skończone: gałąź `cursor/jedzenie`, dopisz konsumpcję, testy, zrzut, zaktualizuj ten plik i opis PR.
-3. Jeśli jedzenie jest zielone, a ulepszeń nie ma: gałąź `cursor/ulepszenia` od `cursor/jedzenie`.
-4. Jeśli zostały tylko kroki samouczka: gałąź `cursor/samouczek` od `cursor/ulepszenia`.
-5. Nie scalaj PR #2, #3 ani #4 samodzielnie. Kolejność scalania jest wyżej.
+Praca przerwana na czysto. Drzewo robocze puste, nic nie zostało w połowie. Ostatni commit: `a142d2b` na `cursor/samouczek`.
+
+Zrobione:
+
+- PR #2 — poprawki z recenzji i ten plan (`poprawki-z-recenzji`).
+- PR #5 — jedzenie. Testy zielone, zrzuty w opisie.
+- PR #6 — ulepszenia budynków. Testy zielone, zrzut tartaku poziom 1 i 3.
+- PR #7 — samouczek (6 kroków po obozie). Testy zielone, zrzut kroku o żelazie.
+
+Zostało (nie zaczęte):
+
+- Test na Macu właściciela, demo itch.io, devlog, zrzuty do strony, wideo. Kolejność jest w sekcji „Po samouczku”.
+- Scalanie PR-ów. Nie scalać samodzielnie. Kolejność: #2, potem #4 (północ), potem #3 (audyt), potem #5 → #6 → #7.
+
+Od czego zacząć następnym razem: od testu na Macu (F5), nie od nowego kodu. Gałąź do obejrzenia całości to `cursor/samouczek` (zawiera jedzenie i ulepszenia).
