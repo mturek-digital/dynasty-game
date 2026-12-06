@@ -202,11 +202,14 @@ func in_home(x: float, z: float) -> bool:
 	return HOME.has_point(Vector2(x, z))
 
 
-## Czy można tu chodzić (poza doliną): bez gór i jezior; rzeki brodem (wolniej).
+## Czy można tu chodzić (poza doliną): bez gór, jezior i progów skalnych; rzeki brodem (wolniej).
+## Niski próg (LAND powyżej równiny) też blokuje – władca zostaje na y = 0 i wszedłby w bryłę.
 func walkable(p: Vector3) -> bool:
 	if not WORLD.grow(-1.0).has_point(Vector2(p.x, p.z)):
 		return false
 	var s := sample(p.x, p.z)
+	if s.y > BASE:
+		return false
 	return s.x == T.LAND or s.x == T.BEACH or s.x == T.RIVER or s.x == T.SWAMP
 
 
@@ -467,6 +470,7 @@ func _attach(k: Vector2i, r: Dictionary) -> void:
 	# drzewa: jeden MultiMesh na odmianę
 	var groups := {}
 	if main:
+		main.begin_chunk_solids(k)
 		for bp in r.get("boulders", PackedVector2Array()):
 			main.add_solid_point(bp.x, bp.y)   # głazy blokują władcę
 	for t in r["trees"]:
@@ -498,6 +502,8 @@ func _attach(k: Vector2i, r: Dictionary) -> void:
 	chunks[k] = node
 	thumbs[k] = r["thumb"]
 	_spawn_settlements(k)
+	if main:
+		main.end_chunk_solids()
 
 
 func _wanted(center: Vector3, radius: float) -> Array:
@@ -561,6 +567,8 @@ func update(center: Vector3, radius: float) -> void:
 	for k in chunks.keys():
 		var cc := _chunk_origin(k) + Vector2(CHUNK, CHUNK) * 0.5
 		if cc.distance_to(Vector2(center.x, center.z)) > radius + CHUNK * 1.5:
+			if main:
+				main.clear_chunk_solids(k)
 			chunks[k].queue_free()
 			chunks.erase(k)
 			for pi in village_nodes.keys():
@@ -784,38 +792,125 @@ func _make_camp(i: int) -> Node3D:
 
 # ======================= MAPA ŚWIATA =======================
 
-## Mapa świata 256 x 256 (8 m / piksel): teren + kolory prowincji + granice.
+## Mapa świata 256 x 256 (8 m / piksel). Teren liczy się raz, na kopii szumu i prowincji
+## (osobny węzeł, nie ten świat) – wątek mapy nie wchodzi w ten sam skrypt co budowa kawałków.
+## Kolory właścicieli nakładamy od nowa przy każdym otwarciu mapy.
 var map_task := -1
-var _map_next: Image = null
+var map_calc: Node = null
+var map_base: Image = null
+var map_pid := PackedInt32Array()
+
+
+## Kopia danych terenu do wątku mapy. Nie dzieli FastNoiseLite ani słownika prowincji ze światem.
+func _make_map_calc() -> Node:
+	var calc = get_script().new()
+	calc.seed_value = seed_value
+	calc.n_mount = n_mount.duplicate()
+	calc.n_detail = n_detail.duplicate()
+	calc.n_forest = n_forest.duplicate()
+	calc.n_lake = n_lake.duplicate()
+	calc.n_river = n_river.duplicate()
+	calc.n_warp = n_warp.duplicate()
+	calc.n_hill = n_hill.duplicate()
+	calc.n_biome = n_biome.duplicate()
+	calc.n_biome2 = n_biome2.duplicate()
+	calc.cave_sites = cave_sites.duplicate()
+	var prov := []
+	for p in provinces:
+		prov.append({
+			"seed": p["seed"], "anchor": p["anchor"], "settled": p.get("settled", false),
+			"owner": int(p.get("owner", 0)), "color": p.get("color", Color(0.6, 0.6, 0.6)),
+		})
+	calc.provinces = prov
+	return calc
 
 
 ## Mapę świata liczymy w tle (wątek), żeby klawisz M nie zamrażał gry.
 func request_world_map() -> void:
-	if map_task != -1:
+	if map_task != -1 or map_base != null:
 		return
-	map_task = WorkerThreadPool.add_task(func(): _map_next = _compute_map())
+	map_calc = _make_map_calc()
+	map_task = WorkerThreadPool.add_task(Callable(map_calc, "_compute_map_data"))
 
 
-## true, gdy mapa jest gotowa (odbiera wynik z wątku).
+## true, gdy teren mapy jest gotowy (kolory właścicieli i tak odświeża rebake).
 func poll_world_map() -> bool:
 	if map_task != -1 and WorkerThreadPool.is_task_completed(map_task):
 		WorkerThreadPool.wait_for_task_completion(map_task)
 		map_task = -1
-		map_img = _map_next
-	return map_img != null and map_task == -1
+		var d: Dictionary = map_calc.map_result if map_calc else {}
+		map_base = d.get("base", null)
+		map_pid = d.get("pid", PackedInt32Array())
+		rebake_map_owners()
+		if is_instance_valid(map_calc):
+			map_calc.map_result.clear()
+			map_calc.free()
+		map_calc = null
+	return map_base != null and map_task == -1
 
 
 func build_world_map() -> Image:
+	if map_base != null:
+		return rebake_map_owners()
 	if map_task != -1:
-		WorkerThreadPool.wait_for_task_completion(map_task)
-		map_task = -1
-	map_img = _compute_map()
-	return map_img
+		while not poll_world_map():
+			OS.delay_msec(1)
+		return map_img
+	var calc := _make_map_calc()
+	var d: Dictionary = calc._compute_map_body()
+	calc.free()
+	map_base = d["base"]
+	map_pid = d["pid"]
+	return rebake_map_owners()
 
 
-func _compute_map() -> Image:
+## Nakłada aktualnych właścicieli prowincji na gotowy teren mapy (wątek główny).
+func rebake_map_owners() -> Image:
+	if map_base == null:
+		return map_img
+	var img := map_base.duplicate() as Image
+	var S: int = img.get_width()
+	for z in S:
+		for x in S:
+			var pi: int = map_pid[z * S + x]
+			var c: Color = img.get_pixel(x, z)
+			var o: int = provinces[pi]["owner"]
+			if o == Owner.PLAYER:
+				c = c.lerp(Color(0.95, 0.80, 0.30), 0.25)
+			elif o == Owner.VILLAGE:
+				c = c.lerp(provinces[pi]["color"], 0.22)
+			elif o == Owner.BANDITS:
+				c = c.lerp(Color(0.15, 0.10, 0.08), 0.30)
+			img.set_pixel(x, z, c)
+	for z in range(1, S):
+		for x in range(1, S):
+			var a: int = map_pid[z * S + x]
+			if a != map_pid[z * S + x - 1] or a != map_pid[(z - 1) * S + x]:
+				img.set_pixel(x, z, Color(0.12, 0.09, 0.06))
+	map_img = img
+	return img
+
+
+## Po zmianie właściciela: odśwież kolory, jeśli teren mapy już jest policzony.
+func refresh_map_owners() -> void:
+	if map_base == null:
+		map_img = null
+		return
+	rebake_map_owners()
+
+
+var map_result: Dictionary = {}
+
+
+## Wątek zapisuje wynik na kopii świata; główny wątek czyta go po wait_for_task_completion.
+func _compute_map_data() -> void:
+	map_result = _compute_map_body()
+
+
+## Teren mapy bez kolorów właścicieli. Wołane na kopii świata, w wątku.
+func _compute_map_body() -> Dictionary:
 	var S := 256
-	var map_img := Image.create(S, S, false, Image.FORMAT_RGB8)
+	var base := Image.create(S, S, false, Image.FORMAT_RGB8)
 	var pid := PackedInt32Array()
 	pid.resize(S * S)
 	var rng := RandomNumberGenerator.new()
@@ -830,22 +925,9 @@ func _compute_map() -> Image:
 			var c := color_for(s, wx, wz, rng)
 			if s.x == T.LAND and n_forest.get_noise_2d(wx, wz) > 0.22 and Vector2(wx, wz).distance_to(HOME_C) > 40.0:
 				c = Color(0.20, 0.36, 0.12)
-			var pi := province_at(Vector3(wx, 0, wz))
-			pid[z * S + x] = pi
-			var o: int = provinces[pi]["owner"]
-			if o == Owner.PLAYER:
-				c = c.lerp(Color(0.95, 0.80, 0.30), 0.25)
-			elif o == Owner.VILLAGE:
-				c = c.lerp(provinces[pi]["color"], 0.22)
-			elif o == Owner.BANDITS:
-				c = c.lerp(Color(0.15, 0.10, 0.08), 0.30)
-			map_img.set_pixel(x, z, c)
-	for z in range(1, S):
-		for x in range(1, S):
-			var a := pid[z * S + x]
-			if a != pid[z * S + x - 1] or a != pid[(z - 1) * S + x]:
-				map_img.set_pixel(x, z, Color(0.12, 0.09, 0.06))
-	return map_img
+			pid[z * S + x] = province_at(Vector3(wx, 0, wz))
+			base.set_pixel(x, z, c)
+	return {"base": base, "pid": pid}
 
 
 ## Przed usunięciem świata (wyjście z gry, przeładowanie): poczekaj na wątki budujące kawałki.
@@ -855,3 +937,6 @@ func _exit_tree() -> void:
 	if map_task != -1:
 		WorkerThreadPool.wait_for_task_completion(map_task)
 		map_task = -1
+	if is_instance_valid(map_calc):
+		map_calc.free()
+		map_calc = null

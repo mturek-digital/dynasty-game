@@ -319,12 +319,16 @@ func hurt(d: float) -> void:
 	take_damage(d * 7.0)
 
 
-## Leczenie poza walką i odliczanie ciosów (wołane co klatkę symulacji).
+## Leczenie tylko poza walką (8 s od ostatniego ciosu) i odliczanie ciosów.
+## W osadzie 2 HP/s, w dziczy 0,5 HP/s. W trakcie walki zdrowia nie przybywa.
 func combat_tick(delta: float) -> void:
 	since_hit += delta
 	attack_cd -= delta
 	if since_hit > 8.0 and hp < max_hp():
-		hp = minf(max_hp(), hp + delta * 2.0)
+		var rate := 2.0
+		if main and not main.in_cave:
+			rate = 2.0 if main.lord_home() else 0.5
+		hp = minf(max_hp(), hp + delta * rate)
 	if swing_t > 0.0:
 		swing_t -= delta
 		if arm_r:

@@ -40,7 +40,7 @@ func _initialize() -> void:
 		tree.tick(0.05)
 	check(tree.state == TreeScript.State.FALLEN, "drzewo kończy upadek")
 	check(tree.top_direction().dot(Vector3(1, 0, 0)) > 0.95, "drzewo pada z dala od drwala")
-	tree.queue_free()
+	tree.free()
 
 	# scena testowana w pierwszych klatkach (root musi już działać)
 	MainScript.start_small = false   # stare testy: pełna osada na start
@@ -53,10 +53,16 @@ func _initialize() -> void:
 
 var main: Node
 var frame := 0
+var _quitting := false
+var _quit_code := 0
 
 
 func _process(_delta: float) -> bool:
 	frame += 1
+	# jedna klatka po testach, żeby queue_free zdążył oddać obiekty (mniej wycieków ObjectDB)
+	if _quitting:
+		quit(_quit_code)
+		return true
 	if frame == 2:
 		_scene_tests()
 	elif frame > 3:
@@ -532,7 +538,7 @@ func _scene_tests() -> void:
 		m2.simulate(0.1)
 		tl2 += 0.1
 	check(m2.carriers.size() > 0 and m2.woodcutters.size() > 0, "po wczytaniu wioska dalej żyje")
-	m2.queue_free()
+	m2.free()
 	# ustawienia grafiki: Niska wyłącza efekty, Wysoka przywraca pełny wygląd
 	main.apply_graphics(0)
 	var low_ok: bool = not main.env.ssao_enabled and not main.env.ssil_enabled
@@ -1344,7 +1350,7 @@ func _story_tests() -> void:
 	main.add_child(M)
 	M.setup(main)
 	check(M.seed_edit.text == str(main.world_seed), "menu główne: ziarno świata %s" % M.seed_edit.text)
-	M.queue_free()
+	M.free()
 	var st: Dictionary = main.serialize()
 	check(st["story"]["crowned"] == true, "zapis pamięta koronację")
 	_expansion_tests()
@@ -1368,6 +1374,7 @@ func _expansion_tests() -> void:
 	while is_instance_valid(wolf) and wolf.hp > 1 and hits < 10:
 		H.attack_cd = 0.0
 		wolf.position = H.position + Vector3(0.8, 0, 0)
+		H._face(wolf.position)
 		if main.hero_attack():
 			hits += 1
 		main.simulate(0.1)
@@ -1518,7 +1525,232 @@ func _expansion_tests() -> void:
 	C._remove_dead()
 	Wr.enemy_army.clear()
 	Wr.war_with = -1
+	_review_fixes()
 
+
+
+## Regresje z recenzji PR #2 i audytu (zapis, mapa, walka, kolizje, kusznik).
+func _review_fixes() -> void:
+	var H = main.hero
+	var C = main.combat
+	var CL = main.city
+	var W = main.world
+	var K = BScript.Kind
+	# kusznik w armii nie zeruje siły wyprawy
+	check(absf(main.war._army_power([4]) - 1.5) < 0.01, "siła samego kusznika wynosi 1,5")
+	check(absf(main.war._army_power([0, 4, 3]) - 4.5) < 0.01, "kusznik nie zeruje siły wyprawy (miecznik + kusznik + konnica)")
+	# cios X tylko w łuku przed władcą
+	var foe = C.BanditScript.new()
+	foe.combat = C
+	foe.home = H.position
+	foe.state = foe.State.GUARD
+	foe.position = H.position + Vector3(0, 0, 1.2)
+	C.add_child(foe)
+	C.bandits.append(foe)
+	H.rotation.y = 0.0
+	H.attack_cd = 0.0
+	var hp_back: int = foe.hp
+	var missed: bool = not bool(main.hero_attack())
+	check(missed and foe.hp == hp_back, "cios X nie trafia wroga za plecami")
+	foe.position = H.position + Vector3(0, 0, -1.2)
+	H.attack_cd = 0.0
+	var hit_front: bool = bool(main.hero_attack())
+	check(hit_front and foe.hp < hp_back, "cios X trafia wroga przed władcą")
+	foe.hp = 0
+	C._remove_dead()
+	# brak leczenia w trakcie walki, leczenie wraca po 8 s
+	for w in C.wolves:
+		w.target = null
+		w.cooldown = 999.0
+	for b in C.bandits:
+		b.foe = null
+	H.position = Vector3(48.0, 0, 48.0)
+	H.hp = 30.0
+	H.since_hit = 0.0
+	main.simulate(1.0)
+	check(H.hp <= 30.01, "w trakcie walki władca się nie leczy (%.1f HP)" % H.hp)
+	H.since_hit = 99.0
+	H.hp = 30.0
+	main.simulate(1.0)
+	check(H.hp > 30.0, "poza walką leczenie wraca (%.1f HP)" % H.hp)
+	# incydent przy magazynie nie znika, gdy władca już tam stoi
+	H.position = main.STORAGE_POS + Vector3(0.4, 0, 0.4)
+	for inc in CL.incidents.duplicate():
+		CL._clear(inc)
+	var ren_i: int = main.renown
+	check(CL.start_incident("rats", null), "incydent szczurów przy władcy stojącym w magazynie")
+	main.ui.ev_panel.visible = false
+	CL.tick(1.0)
+	check(not CL.incidents.is_empty() and main.renown == ren_i, "incydent przy magazynie nie rozwiązuje się sam")
+	H.position = Vector3(40.0, 0, 48.0)
+	CL.tick(0.2)
+	H.position = main.STORAGE_POS + Vector3(0.4, 0, 0.4)
+	CL.tick(0.2)
+	main.ui.ev_panel.visible = false
+	check(CL.incidents.is_empty(), "incydent znika, gdy władca podejdzie do magazynu")
+	# kolizje: budynek poza doliną, próg skalny, czyszczenie solid_cells
+	var spot_b := Vector3.ZERO
+	var found_b := false
+	for z in range(66, 150, 3):
+		for x in range(66, 150, 3):
+			var p := Vector3(x, 0, z)
+			if W.walkable(p) and main.hero_walkable(p):
+				spot_b = p
+				found_b = true
+				break
+		if found_b:
+			break
+	var well = _make_done(K.WELL, spot_b) if found_b else null
+	check(found_b and well != null and not main.hero_walkable(spot_b), "budynek poza doliną blokuje władcę")
+	var rock_at := Vector3.ZERO
+	var found_rock := false
+	for z in range(100, 500, 6):
+		for x in range(-300, 500, 6):
+			var s: Vector2i = W.sample(float(x), float(z))
+			if s.x == W.T.LAND and s.y > W.BASE:
+				rock_at = Vector3(x, 0, z)
+				found_rock = not W.walkable(rock_at) and not main.hero_walkable(rock_at)
+				break
+		if found_rock:
+			break
+	check(found_rock, "niski próg skalny blokuje władcę (%.0f, %.0f)" % [rock_at.x, rock_at.z])
+	var ck := Vector2i(77, 77)
+	var solids0: int = main.solid_cells.size()
+	main.begin_chunk_solids(ck)
+	main.add_solid_point(1500.0, -800.0)
+	main.end_chunk_solids()
+	check(main._hits_solid(Vector2(1500.0, -800.0)), "przeszkoda kawałka świata blokuje krok")
+	main.clear_chunk_solids(ck)
+	check(not main._hits_solid(Vector2(1500.0, -800.0)) and main.solid_cells.size() == solids0, "wyładowanie kawałka czyści solid_cells")
+	# zapis: wyprawa, incydent, ceny, pogoda, szyk, kusznik
+	H.position = Vector3(42.0, 0, 46.0)
+	for inc2 in CL.incidents.duplicate():
+		CL._clear(inc2)
+	check(CL.start_incident("rats", null), "incydent do zapisu")
+	main.ui.ev_panel.visible = false
+	main.free_people = maxi(main.free_people, 4)
+	var free_before: int = main.free_people
+	check(CL.start_expedition(), "wyprawa mieszkańców do zapisu")
+	main.ui.ev_panel.visible = false
+	CL.prices["bread"] = 6.25
+	CL.price_t = 12.0
+	var A = main.ambience
+	A.set_weather(A.Weather.RAIN)
+	A.weather_t = 22.0
+	C.set_formation(2)
+	var bow = C.SoldierScript.new()
+	bow.combat = C
+	bow.main = main
+	bow.set_type(4)
+	bow.position = main.STORAGE_POS
+	C.add_child(bow)
+	C.soldiers.append(bow)
+	var parsed = JSON.parse_string(JSON.stringify(main.serialize()))
+	var m3 = load("res://main.tscn").instantiate()
+	root.add_child(m3)
+	m3.combat.enabled = false
+	m3.apply_state(parsed)
+	var bow_ok := false
+	for s in m3.combat.soldiers:
+		if s.utype == 4 and s.hp == 5:
+			bow_ok = true
+	check(bow_ok, "zapis: kusznik wczytuje się jako kusznik")
+	check(m3.combat.formation == 2, "zapis: szyk wojska (klin)")
+	check(m3.city.expeditions.size() == 1 and m3.free_people == free_before - 2, "zapis: wyprawa i ludzie na niej (%d wolnych)" % m3.free_people)
+	check(m3.city.incidents.size() == 1 and m3.city.incidents[0]["kind"] == "rats", "zapis: incydent szczurów")
+	check(absf(float(m3.city.prices["bread"]) - 6.25) < 0.02 and absf(m3.city.price_t - 12.0) < 0.05, "zapis: ceny targu")
+	check(m3.ambience.weather == A.Weather.RAIN and absf(m3.ambience.weather_t - 22.0) < 0.05, "zapis: pogoda (deszcz)")
+	var fp3: int = m3.free_people
+	m3.city.expeditions[0]["t"] = 0.05
+	m3.city.tick(0.2)
+	if m3.ui:
+		m3.ui.ev_panel.visible = false
+	check(m3.city.expeditions.is_empty() and m3.free_people > fp3, "po wczytaniu wyprawa wraca i oddaje mieszkańców (%d → %d)" % [fp3, m3.free_people])
+	if m3.ambience:
+		m3.ambience._music_box.clear()
+	if m3.world:
+		m3.world.map_base = null
+		m3.world.map_img = null
+		m3.world.map_result.clear()
+	m3.queue_free()
+	# kolory prowincji przy kolejnym otwarciu mapy
+	if W.map_base == null:
+		W.build_world_map()
+	var pi := -1
+	for i in W.provinces.size():
+		if W.provinces[i]["owner"] == W.Owner.VILLAGE:
+			pi = i
+			break
+	var pix := -1
+	var S := 256
+	for z in range(1, S - 1):
+		if pix >= 0:
+			break
+		for x in range(1, S - 1):
+			var id: int = W.map_pid[z * S + x]
+			if id != pi:
+				continue
+			if W.map_pid[z * S + x - 1] != id or W.map_pid[z * S + x + 1] != id:
+				continue
+			if W.map_pid[(z - 1) * S + x] != id or W.map_pid[(z + 1) * S + x] != id:
+				continue
+			pix = z * S + x
+			break
+	var owner0: int = W.provinces[pi]["owner"]
+	W.rebake_map_owners()
+	var c1: Color = W.map_img.get_pixel(pix % S, int(pix / S))
+	W.provinces[pi]["owner"] = W.Owner.PLAYER
+	W.rebake_map_owners()
+	var c2: Color = W.map_img.get_pixel(pix % S, int(pix / S))
+	check(pix >= 0 and c1 != c2, "kolejne otwarcie mapy odświeża kolor prowincji")
+	W.provinces[pi]["owner"] = owner0
+	W.rebake_map_owners()
+	# mapa w wątku na kopii danych, równolegle z budową kawałka
+	var chunk_k := Vector2i(6, -4)
+	var build_id: int = WorkerThreadPool.add_task(W._build.bind(chunk_k))
+	var calc = W._make_map_calc()
+	var map_id: int = WorkerThreadPool.add_task(Callable(calc, "_compute_map_data"))
+	WorkerThreadPool.wait_for_task_completion(build_id)
+	WorkerThreadPool.wait_for_task_completion(map_id)
+	var md: Dictionary = calc.map_result
+	calc.map_result = {}
+	calc.free()
+	W.results.erase(chunk_k)
+	check(md.has("base") and md["base"].get_width() == 256 and md["pid"].size() == 65536 and W.provinces.size() == 25, "mapa i kawałek liczą się na osobnych danych, bez wyścigu")
+	md.clear()
+	# mgła: zmieniony fragment, a nie cała tekstura co klatkę
+	var Tm = main.territory
+	Tm.flush()
+	Tm.reveal(Vector3(-500.0, 0, -500.0), 4.0)
+	var frag: int = Tm.dirty_rect.size.x * Tm.dirty_rect.size.y
+	check(Tm.dirty and frag > 0 and frag < Tm.n * Tm.n / 8, "mgła pamięta tylko zmieniony fragment (%d px z %d)" % [frag, Tm.n * Tm.n])
+	var up0: int = Tm.upload_count
+	for i in 40:
+		Tm.reveal(Vector3(-400.0 + float(i) * 0.5, 0, -400.0), 3.0)
+		Tm.flush_tick(0.016)
+	var sent: int = Tm.upload_count - up0
+	check(sent <= 4 and sent >= 1, "mgła wgrywa się rzadziej niż co klatkę (%d wysłań na 40 klatek)" % sent)
+	Tm.flush()
+	var bytes_before: int = Tm.upload_bytes
+	Tm.flush()
+	check(Tm.upload_bytes == bytes_before, "bez nowego odkrycia mgła nie wysyła tekstury")
+	# pierwsze uruchomienie: grafika Średnia
+	var cfg := ProjectSettings.globalize_path(main.SETTINGS_PATH)
+	var had_cfg := FileAccess.file_exists(cfg)
+	var backup := ""
+	if had_cfg:
+		backup = FileAccess.get_file_as_string(cfg)
+		DirAccess.remove_absolute(cfg)
+	main.load_settings()
+	check(main.gfx_quality == 1 and main.env.ssao_enabled and not main.env.ssil_enabled, "pierwsze uruchomienie: grafika Średnia")
+	if had_cfg:
+		var f := FileAccess.open(cfg, FileAccess.WRITE)
+		f.store_string(backup)
+		f.close()
+		main.load_settings()
+	else:
+		if FileAccess.file_exists(cfg):
+			DirAccess.remove_absolute(cfg)
 
 
 ## Gotowy budynek od razu (bez placu budowy) – do testów rozbudowy.
@@ -1542,4 +1774,10 @@ func _finish() -> void:
 		print("WSZYSTKIE TESTY ZALICZONE")
 	else:
 		print("NIEZALICZONE TESTY: %d" % failures)
-	quit(1 if failures > 0 else 0)
+	if is_instance_valid(main):
+		if main.get("world") and main.world:
+			main.world.streaming = false
+		main.queue_free()
+		main = null
+	_quit_code = 1 if failures > 0 else 0
+	_quitting = true

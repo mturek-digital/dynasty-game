@@ -3,6 +3,7 @@ extends Node
 ## wojny wypowiadane przez wrogie wioski (ich wojsko maszeruje na Twoją osadę), trybut od podbitych.
 
 const BanditScript = preload("res://scripts/bandit.gd")
+const SoldierScript = preload("res://scripts/soldier.gd")
 
 var main: Node
 var rng := RandomNumberGenerator.new()
@@ -17,10 +18,14 @@ func setup(m: Node) -> void:
 	rng.seed = 777
 
 
+## Siła wyprawy z tablicy rodzajów wojska. Kusznik (indeks 4) też ma wagę – brak jej zerował całą armię.
 func _army_power(types: Array) -> float:
 	var p := 0.0
+	var n := SoldierScript.TYPES.size()
 	for t in types:
-		p += [1.0, 1.2, 1.1, 2.0][t]
+		var i := int(t)
+		if i >= 0 and i < n:
+			p += float(SoldierScript.TYPES[i]["power"])
 	return p
 
 
@@ -94,7 +99,7 @@ func _resolve(e: Dictionary) -> void:
 			if war_with == i:
 				war_with = -1
 			msg = "ZWYCIĘSTWO! %s się poddaje – prowincja %s jest Twoja, wioska płaci trybut 10 złota dziennie (straty: %d)." % [p["village"], p["name"], lost]
-		main.world.map_img = null
+		main.world.refresh_map_owners()
 		main.hero.gain_xp(60 if led else 20)
 	else:
 		msg = "Porażka pod %s. Wojsko wraca z niczym (straty: %d)." % [p["name"], lost]

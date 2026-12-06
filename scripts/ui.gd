@@ -1182,12 +1182,15 @@ func toggle_world_map() -> void:
 
 func _update_world_map() -> void:
 	var W = main.world
-	if W.map_img == null or W.map_task != -1:
+	if W.map_base == null or W.map_task != -1:
 		if not W.poll_world_map():
-			W.request_world_map()
+			if W.map_task == -1:
+				W.request_world_map()
 			map_label.text = "Rysuję mapę świata…"
 			map_wait = true
 			return
+	# kolory prowincji z tej chwili, nie z pierwszego otwarcia mapy
+	W.rebake_map_owners()
 	map_wait = false
 	var img: Image = W.map_img.duplicate()
 	var T = main.territory

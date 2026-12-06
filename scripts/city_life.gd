@@ -141,10 +141,12 @@ func _incident_tick(delta: float) -> void:
 			_clear(inc)
 			continue
 		var pos: Vector3 = main.STORAGE_POS if b == null else b.position
-		# władca na miejscu rozwiązuje sprawę za darmo
-		if main.hero and not main.in_cave and main.hero.position.distance_to(pos) < 3.5:
+		# rozwiązanie „na miejscu” tylko gdy władca WEJDZIE w promień (nie gdy już tam stał przy starcie dialogu)
+		var near := _hero_near(pos)
+		if near and not bool(inc.get("near", false)):
 			resolve(inc, true)
 			continue
+		inc["near"] = near
 		match inc["kind"]:
 			"rats":
 				inc["tick"] = inc.get("tick", 0.0) + delta
@@ -206,6 +208,7 @@ func start_incident(kind: String, b, who = null) -> bool:
 		inc["who"] = who.full_name
 	if kind == "brawl":
 		main.sim._happy_all(-8.0)
+	inc["near"] = _hero_near(pos)
 	incidents.append(inc)
 	var d: Dictionary = INCIDENTS[kind]
 	var where: String = "Magazyn" if b == null else BuildingScript.NAMES[b.kind]
@@ -252,6 +255,93 @@ func choose(code: String) -> void:
 				break
 	elif code == "exp:go":
 		start_expedition()
+
+
+func _hero_near(pos: Vector3) -> bool:
+	return main.hero != null and not main.in_cave and main.hero.position.distance_to(pos) < 3.5
+
+
+func to_dict() -> Dictionary:
+	var incs := []
+	for inc in incidents:
+		var bi := -1
+		if inc["b"] != null and is_instance_valid(inc["b"]):
+			bi = main.buildings.find(inc["b"])
+		incs.append({
+			"kind": inc["kind"], "b": bi, "t": inc["t"], "id": inc["id"],
+			"tick": inc.get("tick", 0.0), "who": str(inc.get("who", "")),
+			"near": bool(inc.get("near", false)),
+		})
+	var exps := []
+	for e in expeditions:
+		exps.append({"n": int(e["n"]), "t": float(e["t"])})
+	return {
+		"incidents": incs, "next_incident": next_incident, "inc_id": inc_id, "train_t": train_t,
+		"expeditions": exps, "log": expedition_log.duplicate(),
+		"prices": prices.duplicate(), "trend": trend.duplicate(), "price_t": price_t,
+	}
+
+
+## Odtwarza incydenty, wyprawy i ceny. Ludzi z wyprawy nie odejmuje drugi raz – free_people jest już pomniejszone.
+func from_dict(d: Dictionary) -> void:
+	for inc in incidents.duplicate():
+		_clear(inc)
+	expeditions.clear()
+	if d.has("prices"):
+		for g in d["prices"]:
+			if prices.has(g):
+				prices[g] = float(d["prices"][g])
+	if d.has("trend"):
+		for g in d["trend"]:
+			if trend.has(g):
+				trend[g] = int(d["trend"][g])
+	price_t = float(d.get("price_t", price_t))
+	next_incident = float(d.get("next_incident", next_incident))
+	inc_id = int(d.get("inc_id", inc_id))
+	train_t = float(d.get("train_t", train_t))
+	expedition_log.clear()
+	for line in d.get("log", []):
+		expedition_log.append(str(line))
+	for e in d.get("expeditions", []):
+		expeditions.append({"n": int(e["n"]), "t": float(e["t"])})
+	for raw in d.get("incidents", []):
+		var b = null
+		var bi := int(raw.get("b", -1))
+		if bi >= 0 and bi < main.buildings.size():
+			b = main.buildings[bi]
+		var who = null
+		var who_name := str(raw.get("who", ""))
+		if who_name != "":
+			for v in main.all_villagers():
+				if v.full_name == who_name:
+					who = v
+					break
+		_restore_incident(raw, b, who)
+
+
+func _restore_incident(raw: Dictionary, b, who) -> void:
+	var kind := str(raw["kind"])
+	var inc := {"kind": kind, "b": b, "t": float(raw.get("t", 0.0)), "id": int(raw.get("id", 0)),
+		"tick": float(raw.get("tick", 0.0)), "near": bool(raw.get("near", false))}
+	var pos: Vector3 = main.STORAGE_POS if b == null else b.position
+	var mark := Label3D.new()
+	mark.text = "!"
+	mark.font_size = 120
+	mark.outline_size = 24
+	mark.modulate = Color(1.0, 0.35, 0.2)
+	mark.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	mark.no_depth_test = true
+	mark.pixel_size = 0.01
+	mark.position = pos + Vector3(0, 4.2, 0)
+	main.add_child(mark)
+	inc["mark"] = mark
+	if kind == "sick" and who != null and is_instance_valid(who):
+		who.set_meta("sick", true)
+		inc["who_node"] = who
+		inc["who"] = who.full_name
+	elif str(raw.get("who", "")) != "":
+		inc["who"] = str(raw["who"])
+	incidents.append(inc)
 
 
 func _food() -> int:

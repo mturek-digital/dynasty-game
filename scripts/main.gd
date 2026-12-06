@@ -493,7 +493,7 @@ func _setup_hud() -> void:
 # ======================= USTAWIENIA GRAFIKI =======================
 const SETTINGS_PATH := "user://ustawienia.cfg"
 const GFX_NAMES := ["Niska", "Średnia", "Wysoka"]
-static var gfx_quality := 2     # 2 = Wysoka (pełny wygląd z konceptów)
+static var gfx_quality := 1     # 1 = Średnia (pierwsze uruchomienie; Wysoka jest w F1)
 static var music_on := true
 static var sound_on := true
 
@@ -501,9 +501,14 @@ static var sound_on := true
 func load_settings() -> void:
 	var cf := ConfigFile.new()
 	if cf.load(SETTINGS_PATH) == OK:
-		gfx_quality = clampi(int(cf.get_value("grafika", "jakosc", 2)), 0, 2)
+		gfx_quality = clampi(int(cf.get_value("grafika", "jakosc", 1)), 0, 2)
 		music_on = bool(cf.get_value("dzwiek", "muzyka", true))
 		sound_on = bool(cf.get_value("dzwiek", "efekty", true))
+	else:
+		# brak pliku = pierwsze uruchomienie
+		gfx_quality = 1
+		music_on = true
+		sound_on = true
 	apply_graphics(gfx_quality)
 
 
@@ -630,8 +635,6 @@ func simulate(delta: float) -> void:
 	walls.tick(delta)
 	war.tick(delta)
 	story.tick(delta)
-	if hero and not in_cave:
-		hero.hp = minf(hero.hp + (2.0 if lord_home() else 0.5) * delta, hero.max_hp())
 	_level_tick(delta)
 	if city_mode:
 		_city_tick(delta)
@@ -648,7 +651,7 @@ func simulate(delta: float) -> void:
 			elif is_instance_valid(rb):
 				spawn_worker_for(rb)
 	if combat.alarm:
-		territory.flush()
+		territory.flush_tick(delta)
 		return
 	var lf: float = lord_factor() * sim.work_factor()
 	for w in woodcutters:
@@ -670,7 +673,7 @@ func simulate(delta: float) -> void:
 		if stumps[i][1] <= 0.0:
 			stumps[i][0].queue_free()
 			stumps.remove_at(i)
-	territory.flush()
+	territory.flush_tick(delta)
 	day_time += delta / DAY_LENGTH
 	if day_time >= 1.0:
 		day_time -= 1.0
@@ -1707,7 +1710,12 @@ func serialize() -> Dictionary:
 		"fog": Marshalls.raw_to_base64(territory.img.save_png_to_buffer()),
 		"combat": {"t": C.t, "next_raid": C.next_raid if C.next_raid != INF else -1.0, "camp_cleared": C.camp_cleared,
 			"camp": camp, "soldiers": C.soldiers.size(), "catapults": C.catapults.size(),
+			"soldier_types": C.soldiers.map(func(s): return s.utype),
+			"soldier_hp": C.soldiers.map(func(s): return s.hp),
+			"formation": C.formation, "follow": C.follow_hero,
 			"rally": [C.rally.x, C.rally.z], "kills": C.kills, "stolen": C.stolen, "dens": C.dens_spawned},
+		"city": city.to_dict() if city else {},
+		"weather": ambience.to_dict() if ambience else {},
 	}
 
 
@@ -1866,10 +1874,20 @@ func apply_state(d: Dictionary) -> void:
 			combat.bandits.erase(b)
 			b.queue_free()
 	var S = load("res://scripts/soldier.gd")
-	for i in int(cd["soldiers"]):
+	var types: Array = cd.get("soldier_types", [])
+	var hps: Array = cd.get("soldier_hp", [])
+	if types.is_empty():
+		for _i in int(cd["soldiers"]):
+			types.append(0)
+	combat.formation = int(cd.get("formation", 0))
+	combat.follow_hero = bool(cd.get("follow", false))
+	for i in types.size():
 		var s = S.new()
 		s.combat = combat
 		s.main = self
+		s.set_type(int(types[i]))
+		if i < hps.size():
+			s.hp = int(hps[i])
 		s.position = Vector3(cd["rally"][0], 0, cd["rally"][1])
 		combat.add_child(s)
 		combat.soldiers.append(s)
@@ -1881,6 +1899,10 @@ func apply_state(d: Dictionary) -> void:
 		combat.add_child(c)
 		combat.catapults.append(c)
 	combat.set_rally(Vector3(cd["rally"][0], 0, cd["rally"][1]))
+	if city and d.has("city"):
+		city.from_dict(d["city"])
+	if ambience and d.has("weather"):
+		ambience.from_dict(d["weather"])
 	loading = false
 	ui = quiet
 	notify("Gra wczytana.", Color(0.75, 0.95, 0.65))
@@ -2179,15 +2201,44 @@ func in_command_range(p: Vector3) -> bool:
 # ---------- kolizje władcy z przedmiotami ----------
 const SOLID_CELL := 0.2          # siatka kolizji 20 cm
 const HERO_R := 0.25             # promień władcy
-var solid_cells := {}            # Vector2i -> true (zajęte pola: płoty, namioty, domy wiosek, drzewa świata…)
+var solid_cells := {}            # Vector2i -> liczba nakładek (płoty, namioty, drzewa świata…)
+var chunk_solids := {}           # Vector2i kawałka -> lista kluczy solid_cells do zdjęcia przy wyładowaniu
+var _solid_chunk := Vector2i.ZERO
+var _solid_chunk_on := false
 
 
 func _solid_key(x: float, z: float) -> Vector2i:
 	return Vector2i(floori(x / SOLID_CELL), floori(z / SOLID_CELL))
 
 
+## Kolizje dokładane przy wczytaniu kawałka świata – zdejmowane razem z nim.
+func begin_chunk_solids(k: Vector2i) -> void:
+	_solid_chunk = k
+	_solid_chunk_on = true
+	chunk_solids[k] = []
+
+
+func end_chunk_solids() -> void:
+	_solid_chunk_on = false
+
+
+func clear_chunk_solids(k: Vector2i) -> void:
+	if not chunk_solids.has(k):
+		return
+	for key in chunk_solids[k]:
+		var n := int(solid_cells.get(key, 0)) - 1
+		if n <= 0:
+			solid_cells.erase(key)
+		else:
+			solid_cells[key] = n
+	chunk_solids.erase(k)
+
+
 func add_solid_point(x: float, z: float) -> void:
-	solid_cells[_solid_key(x, z)] = true
+	var key := _solid_key(x, z)
+	solid_cells[key] = int(solid_cells.get(key, 0)) + 1
+	if _solid_chunk_on:
+		chunk_solids[_solid_chunk].append(key)
 
 
 ## Przeszkoda z listy kostek (namiot, ognisko z ławkami, palisada, szałas): kolumny wyższe niż 20 cm.
@@ -2236,13 +2287,14 @@ func hero_walkable(p: Vector3) -> bool:
 		return false
 	if _hits_solid(v):
 		return false
+	# budynki gracza blokują także poza doliną (wieża postawiona w prowincji)
+	for b in buildings:
+		if b.footprint().grow(-0.15 + HERO_R).has_point(v):
+			return false
 	if not Rect2(0, 0, MAP_SIZE, MAP_SIZE).has_point(v):
 		return world != null and world.walkable(p)
 	for blk in BLOCKED:
 		if blk.grow(-0.2 + HERO_R).has_point(v):
-			return false
-	for b in buildings:
-		if b.footprint().grow(-0.15 + HERO_R).has_point(v):
 			return false
 	for t in trees:
 		if t.state == TreeScript.State.STANDING and Vector2(t.position.x, t.position.z).distance_to(v) < 0.3 + HERO_R:
@@ -2270,21 +2322,27 @@ func near_water(c: Vector3, r: float) -> bool:
 	return false
 
 
-## Cios mieczem władcy (X): trafia najbliższego wroga przed sobą.
+## Cios mieczem władcy (X): najbliższy wróg w łuku 120° przed nim (nie za plecami).
 func hero_attack() -> bool:
 	if hero == null or in_cave or hero.attack_cd > 0.0 or hero.hp <= 0:
 		return false
 	hero.attack_cd = 0.55
 	hero.swing()
+	var fwd := Vector3(-sin(hero.rotation.y), 0.0, -cos(hero.rotation.y))
 	var best = null
 	var bd := 1.9 if not hero.mounted else 2.4
 	for e in combat.enemies():
 		if e.hp <= 0:
 			continue
-		var d: float = hero.position.distance_to(e.position)
-		if d < bd:
-			bd = d
-			best = e
+		var to: Vector3 = e.position - hero.position
+		to.y = 0.0
+		var d: float = to.length()
+		if d >= bd or d < 0.05:
+			continue
+		if fwd.dot(to / d) < 0.5:
+			continue
+		bd = d
+		best = e
 	if best == null:
 		return false
 	hero._face(best.position)
@@ -2476,7 +2534,7 @@ func claim_province(p: Vector3) -> bool:
 		return false
 	pr["owner"] = WorldChunks.Owner.PLAYER
 	renown += 25
-	world.map_img = null
+	world.refresh_map_owners()
 	notify("Prowincja %s należy teraz do Ciebie! Renoma +25." % pr["name"], Color(1.0, 0.86, 0.35))
 	if dynasty:
 		dynasty.write("Prowincja %s przyłączona do królestwa." % pr["name"])

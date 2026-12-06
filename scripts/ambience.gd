@@ -16,6 +16,7 @@ var music_players := {}
 var loop_players := {}
 var fx_players: Array = []
 var music_task := -1
+var _music_box: Array = []
 var _music_result := {}
 var music_ready := false
 var music_on := true
@@ -56,8 +57,10 @@ func setup(m: Node) -> void:
 		mp.volume_db = -80.0
 		add_child(mp)
 		music_players[k] = mp
-	# pętle szumów i muzyka powstają w tle, żeby start gry się nie wydłużał
-	music_task = WorkerThreadPool.add_task(_generate_all)
+	# pętle szumów i muzyka powstają w tle. Statyczna funkcja nie wchodzi w ten węzeł,
+	# więc nie ściga się z frame_tick / sim_tick na wątku głównym.
+	_music_box = []
+	music_task = WorkerThreadPool.add_task(Callable(get_script(), "generate_into").bind(_music_box))
 	_build_rain()
 
 
@@ -65,17 +68,32 @@ func _exit_tree() -> void:
 	if music_task != -1:
 		WorkerThreadPool.wait_for_task_completion(music_task)
 		music_task = -1
+	# grające strumienie zostają w AudioServer, jeśli węzeł zniknie w trakcie play()
+	for k in music_players:
+		music_players[k].stop()
+		music_players[k].stream = null
+	for k in loop_players:
+		loop_players[k].stop()
+		loop_players[k].stream = null
+	for p in fx_players:
+		p.stop()
+		p.stream = null
+	_music_box.clear()
+	_music_result.clear()
+	music.clear()
+	loops.clear()
+	sounds.clear()
 
 
-func _generate_all() -> void:
-	var r := {}
-	r["wind"] = _noise_loop(4.0, 0.985, 0.25, 0.6)
-	r["water"] = _noise_loop(3.0, 0.55, 0.35, 7.0)
-	r["rain"] = _noise_loop(3.0, 0.25, 0.45, 23.0)
-	r["day"] = _music_day()
-	r["night"] = _music_night()
-	r["battle"] = _music_battle()
-	_music_result = r
+static func generate_into(box: Array) -> void:
+	box.append({
+		"wind": _noise_loop(4.0, 0.985, 0.25, 0.6),
+		"water": _noise_loop(3.0, 0.55, 0.35, 7.0),
+		"rain": _noise_loop(3.0, 0.25, 0.45, 23.0),
+		"day": _music_day(),
+		"night": _music_night(),
+		"battle": _music_battle(),
+	})
 
 
 func _poll_music() -> void:
@@ -87,15 +105,23 @@ func _poll_music() -> void:
 func _finish_music() -> void:
 	WorkerThreadPool.wait_for_task_completion(music_task)
 	music_task = -1
+	var r: Dictionary = _music_box[0] if not _music_box.is_empty() else {}
+	_music_box.clear()
+	_music_result = {}
 	for k in ["wind", "water", "rain"]:
-		loops[k] = _music_result[k]
+		loops[k] = r[k]
+	for k in ["day", "night", "battle"]:
+		music[k] = r[k]
+	music_ready = true
+	# headless nie zwalnia AudioStreamPlayback po play() – w grze okna odtwarzamy normalnie
+	if DisplayServer.get_name() == "headless":
+		return
+	for k in ["wind", "water", "rain"]:
 		loop_players[k].stream = loops[k]
 		loop_players[k].play()
 	for k in ["day", "night", "battle"]:
-		music[k] = _music_result[k]
 		music_players[k].stream = music[k]
 		music_players[k].play()
-	music_ready = true
 
 
 ## Czeka na muzykę (testy i zrzuty).
@@ -140,6 +166,22 @@ func work_sound(node: Node3D, name: String, every: float) -> void:
 
 func raining() -> bool:
 	return weather == Weather.RAIN or weather == Weather.STORM
+
+
+func to_dict() -> Dictionary:
+	return {"w": weather, "t": weather_t, "fog_m": fog_morning, "day": last_day, "flash": flash_t, "next_flash": next_flash}
+
+
+## Przywraca pogodę bez powiadomienia (wczytywanie zapisu).
+func from_dict(d: Dictionary) -> void:
+	weather = int(d.get("w", Weather.CLEAR))
+	weather_t = float(d.get("t", weather_t))
+	fog_morning = bool(d.get("fog_m", fog_morning))
+	last_day = int(d.get("day", last_day))
+	flash_t = float(d.get("flash", 0.0))
+	next_flash = float(d.get("next_flash", next_flash))
+	if rain:
+		rain.emitting = raining() and main.season() != 3
 
 
 # ======================= POGODA =======================
@@ -296,7 +338,7 @@ func _build_rain() -> void:
 
 # ======================= GENEROWANIE DŹWIĘKÓW =======================
 
-func _wav(buf: PackedFloat32Array, loop := false, gain := 1.0) -> AudioStreamWAV:
+static func _wav(buf: PackedFloat32Array, loop := false, gain := 1.0) -> AudioStreamWAV:
 	var data := PackedByteArray()
 	data.resize(buf.size() * 2)
 	for i in buf.size():
@@ -312,14 +354,14 @@ func _wav(buf: PackedFloat32Array, loop := false, gain := 1.0) -> AudioStreamWAV
 	return w
 
 
-func _buf(sec: float) -> PackedFloat32Array:
+static func _buf(sec: float) -> PackedFloat32Array:
 	var b := PackedFloat32Array()
 	b.resize(int(sec * RATE))
 	return b
 
 
 ## Nuta szarpana (lutnia) dodana do bufora; zawija się na początek przy pętli.
-func _pluck(b: PackedFloat32Array, start: float, freq: float, dur: float, amp: float, decay := 3.5) -> void:
+static func _pluck(b: PackedFloat32Array, start: float, freq: float, dur: float, amp: float, decay := 3.5) -> void:
 	var n := b.size()
 	var s0 := int(start * RATE)
 	var len := int(dur * RATE)
@@ -332,7 +374,7 @@ func _pluck(b: PackedFloat32Array, start: float, freq: float, dur: float, amp: f
 
 
 ## Długi, miękki dźwięk (flet / smyczki).
-func _pad(b: PackedFloat32Array, start: float, freq: float, dur: float, amp: float, vib := 0.0) -> void:
+static func _pad(b: PackedFloat32Array, start: float, freq: float, dur: float, amp: float, vib := 0.0) -> void:
 	var n := b.size()
 	var s0 := int(start * RATE)
 	var len := int(dur * RATE)
@@ -346,7 +388,7 @@ func _pad(b: PackedFloat32Array, start: float, freq: float, dur: float, amp: flo
 		b[idx] += v * env * amp
 
 
-func _drum(b: PackedFloat32Array, start: float, freq: float, amp: float, noise := 0.3) -> void:
+static func _drum(b: PackedFloat32Array, start: float, freq: float, amp: float, noise := 0.3) -> void:
 	var n := b.size()
 	var s0 := int(start * RATE)
 	var r := RandomNumberGenerator.new()
@@ -362,7 +404,7 @@ static func _hz(semi: int) -> float:
 	return 293.66 * pow(2.0, semi / 12.0)    # 0 = D4
 
 
-func _norm(b: PackedFloat32Array, peak := 0.8) -> void:
+static func _norm(b: PackedFloat32Array, peak := 0.8) -> void:
 	var m := 0.0001
 	for v in b:
 		m = maxf(m, absf(v))
@@ -370,7 +412,7 @@ func _norm(b: PackedFloat32Array, peak := 0.8) -> void:
 		b[i] = b[i] / m * peak
 
 
-func _music_day() -> AudioStreamWAV:
+static func _music_day() -> AudioStreamWAV:
 	# lutnia + flet, D-dur, 100 BPM, 8 taktów
 	var beat := 0.6
 	var b := _buf(32 * beat)
@@ -393,7 +435,7 @@ func _music_day() -> AudioStreamWAV:
 	return _wav(b, true)
 
 
-func _music_night() -> AudioStreamWAV:
+static func _music_night() -> AudioStreamWAV:
 	# miękkie akordy (h-moll / G / D / A), wolno
 	var b := _buf(20.0)
 	var chords := [[-3, 2, 5], [-7, -3, 2], [-12, -5, 0], [-5, -1, 2]]
@@ -405,7 +447,7 @@ func _music_night() -> AudioStreamWAV:
 	return _wav(b, true)
 
 
-func _music_battle() -> AudioStreamWAV:
+static func _music_battle() -> AudioStreamWAV:
 	# bębny 120 BPM + niski bas d–a
 	var beat := 0.5
 	var b := _buf(16 * beat)
@@ -421,7 +463,7 @@ func _music_battle() -> AudioStreamWAV:
 
 
 ## Szum filtrowany: smooth = wygładzenie (wiatr = mocne), mod = szybkość falowania głośności.
-func _noise_loop(sec: float, smooth: float, amp: float, mod: float) -> AudioStreamWAV:
+static func _noise_loop(sec: float, smooth: float, amp: float, mod: float) -> AudioStreamWAV:
 	var b := _buf(sec)
 	var r := RandomNumberGenerator.new()
 	r.seed = int(mod * 100.0)
