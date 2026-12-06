@@ -1850,6 +1850,49 @@ func _upgrade_tests() -> void:
 			loaded = true
 	check(loaded, "wczytanie stawia tartak z powrotem na poziomie 3")
 	mup.free()
+	_tutorial_tests()
+
+
+## Samouczek po obozie bandytów: jedzenie, żelazo, ulepszenie, jaskinia, mury, dynastia.
+func _tutorial_tests() -> void:
+	var q = main.quests
+	var K = BScript.Kind
+	check(q.list.size() == 19, "samouczek ma 19 kroków (13 starych + 6 nowych), jest %d" % q.list.size())
+	var tail := ""
+	for i in range(13, q.list.size()):
+		tail += q.list[i][0] + " "
+	check("jedzenie" in tail and "kopalnię" in tail and "Ulepsz" in tail and "jaskinię" in tail and "bramę" in tail and "ślub" in tail, "nowe kroki mówią o jedzeniu, żelazie, ulepszeniu, jaskini, murze i dynastii")
+	q.index = 13
+	q.check_t = 0.0
+	while main.storage.amount("bread") < main.population():
+		main.storage.receive("bread")
+	q.tick(1.0)
+	check(q.index == 14, "krok jedzenia się zalicza")
+	for kind in [K.MINE, K.CHARCOAL, K.SMELTER, K.SMITHY]:
+		if not q._built(kind):
+			_make_done(kind, Vector3(30.0 + kind, 0, 2.0))
+	q.check_t = 0.0
+	q.tick(1.0)
+	check(q.index == 15, "krok żelaza się zalicza")
+	q.check_t = 0.0
+	q.tick(1.0)
+	check(q.index == 16, "krok ulepszenia się zalicza (tartak jest już na poziomie 2+)")
+	main.caves.caves[0]["cleared"] = true
+	q.check_t = 0.0
+	q.tick(1.0)
+	check(q.index == 17, "krok jaskini się zalicza")
+	if main.walls.segs.is_empty():
+		main.walls.build(Vector3(2, 0, 8), Vector3(8, 0, 8), 1)
+	if not main.walls.has_gate():
+		main.walls.make_gate(Vector3(5, 0, 8))
+	q.check_t = 0.0
+	q.tick(1.0)
+	check(q.index == 18, "krok muru z bramą się zalicza")
+	if main.dynasty.spouse().is_empty() and main.dynasty.children().is_empty():
+		main.dynasty.marry_local()
+	q.check_t = 0.0
+	q.tick(1.0)
+	check(q.index == 19 and q.current_text().begins_with("Wszystkie"), "krok dynastii kończy samouczek")
 
 
 ## Gotowy budynek od razu (bez placu budowy) – do testów rozbudowy.

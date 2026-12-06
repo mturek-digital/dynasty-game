@@ -26,12 +26,32 @@ func setup(main_ref: Node) -> void:
 		["Zbuduj Kuźnię i Koszary.", func(): return _built(K.SMITHY) and _built(K.BARRACKS), {"weapon": 2}],
 		["Wyszkol 4 żołnierzy.", func(): return main.combat.soldiers.size() >= 4, {"plank": 4, "stone": 2}],
 		["Zniszcz obóz bandytów na wschodzie (katapulta + „Atakuj obóz”).", func(): return main.combat.camp_cleared, {"people": 4}],
+		["Zgromadź jedzenie na co najmniej jeden dzień (chleb, mięso albo ryby).", func(): return main.food_days_left() >= 1, {"plank": 2}],
+		["Zbuduj kopalnię, węglarnię, hutę i kuźnię.", func(): return _built(K.MINE) and _built(K.CHARCOAL) and _built(K.SMELTER) and _built(K.SMITHY), {"stone": 3}],
+		["Ulepsz dowolny budynek produkcyjny do poziomu 2 (kliknij budynek → „Ulepsz”).", func(): return _upgraded(), {"plank": 2}],
+		["Oczyść jaskinię: wejdź i pokonaj potwory.", func(): return _cave_cleared(), {"stone": 2}],
+		["Postaw mur i wytnij w nim bramę.", func(): return main.walls.segs.size() > 0 and main.walls.has_gate(), {"plank": 2}],
+		["Załóż rodzinę: ślub władcy (okno Ród).", func(): return not main.dynasty.spouse().is_empty() or main.dynasty.children().size() > 0, {"people": 1}],
 	]
 
 
 func _built(kind: int) -> bool:
 	for b in main.buildings:
 		if b.kind == kind and b.done:
+			return true
+	return false
+
+
+func _upgraded() -> bool:
+	for b in main.buildings:
+		if b.done and b.kind in B.UPGRADABLE and b.level >= 2:
+			return true
+	return false
+
+
+func _cave_cleared() -> bool:
+	for c in main.caves.caves:
+		if c["cleared"]:
 			return true
 	return false
 

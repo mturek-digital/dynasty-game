@@ -217,6 +217,9 @@ func _process(_delta: float) -> bool:
 			args_cam = main.hero.position + Vector3(0, 0, 0.0)
 		if OS.get_cmdline_user_args().has("wladca"):
 			main.start_placing(2)
+		if OS.get_cmdline_user_args().has("samouczek"):
+			main.quests.index = 14
+			main.ui.refresh()
 		if OS.get_cmdline_user_args().has("ulepszenie"):
 			var Bs = main.BuildingScript
 			for i in 2:
