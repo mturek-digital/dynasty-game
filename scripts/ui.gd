@@ -450,7 +450,9 @@ func _build_info(root: Control) -> void:
 	upgrade_button.focus_mode = Control.FOCUS_NONE
 	upgrade_button.add_theme_color_override("font_color", Color(0.75, 0.95, 0.65))
 	upgrade_button.pressed.connect(func():
-		if info_target != null and info_target != main.storage:
+		if info_target == main.storage:
+			main.build_warehouse()
+		elif info_target != null:
 			main.upgrade_house(info_target))
 	col.add_child(upgrade_button)
 	trade_button = Button.new()
@@ -531,9 +533,15 @@ func _update_info() -> void:
 	assign_button.visible = false
 	rush_button.visible = false
 	upgrade_button.visible = false
+	upgrade_button.disabled = false
 	if info_target == main.storage:
-		info_title.text = "Magazyn"
+		info_title.text = "Magazyn" if main.storage.built else "Skład pod gołym niebem"
 		var lines := ["Tu trafiają wszystkie towary. Tragarze rozwożą je drogami na budowy i do przetwórni.", ""]
+		if not main.storage.built:
+			lines = ["Na razie towary leżą na deskach pod płachtą. Gdy zbierzesz deski i kamień, postaw tu magazyn z dachem.", ""]
+			upgrade_button.visible = true
+			upgrade_button.disabled = not main.can_build_warehouse()
+			upgrade_button.text = "Zbuduj magazyn (6 desek, 4 kamienie)"
 		for g in main.GOOD_NAMES:
 			lines.append("%s: %d" % [main.GOOD_NAMES[g].capitalize(), main.storage.amount(g)])
 		var inc0 = main.city.incident_at(null)

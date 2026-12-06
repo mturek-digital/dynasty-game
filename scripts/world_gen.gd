@@ -73,6 +73,7 @@ static func is_path(x: int, z: int) -> bool:
 const STREAM_START_Z := 66
 const BRIDGE := Rect2i(192, 184, 16, 14)   # x, z, szer., głęb.
 const GARDEN := Rect2i(80, 204, 34, 28)
+static var camp_start := false    # nowa gra w obozowisku: bez ogródka, flag, latarni i skrzyń
 static var solid_decor: PackedVector2Array      # środki zajętych kolumn (m) – kolizje władcy
 static var last_colors: PackedColorArray   # kolory terenu (do minimapy)
 
@@ -112,6 +113,16 @@ static func stream_at(x: int, z: int) -> int:
 ## Czy punkt w metrach leży w strumieniu (z brzegiem).
 static func is_stream_m(p: Vector3) -> bool:
 	return stream_at(int(p.x * 10.0), int(p.z * 10.0)) != 0
+
+
+## Pomost mostu nad strumieniem doliny (w metrach).
+static func bridge_rect_m() -> Rect2:
+	return Rect2(BRIDGE.position.x * 0.1, BRIDGE.position.y * 0.1 + 0.15, BRIDGE.size.x * 0.1, BRIDGE.size.y * 0.1 - 0.3)
+
+
+## Strumień blokuje przejście – poza mostem (ludzie i zwierzęta nie brodzą).
+static func stream_blocks(p: Vector3) -> bool:
+	return is_stream_m(p) and not bridge_rect_m().has_point(Vector2(p.x, p.z))
 
 
 static func is_puddle(x: int, z: int) -> bool:
@@ -220,7 +231,8 @@ static func build_terrain(rng: RandomNumberGenerator) -> Node3D:
 		for k in decor:
 			if not pre_keys.has(k):
 				stream_keys[k] = true   # sitowie i kamienie w strumieniu – władca przez nie brodzi
-	_add_garden(rng, decor)
+	if not camp_start:
+		_add_garden(rng, decor)
 
 	# kolizje władcy: kolumny dekoracji wyższe niż 20 cm (płoty, skrzynie, latarnie, krzaki, kamienie)
 	solid_decor.clear()
@@ -240,10 +252,12 @@ static func build_terrain(rng: RandomNumberGenerator) -> Node3D:
 	ground.name = "Ground"
 	terrain.add_child(ground)
 	var TILE := 80
+	# kolory kostek w teksturze, górne ściany jako duże płaty (ten sam wygląd, ~40× mniej trójkątów)
+	var gmat := VB.cell_material(VB.cell_texture(colors, W, D), Rect2(0, 0, W * VB.CUBE, D * VB.CUBE))
 	for tz in range(0, D, TILE):
 		for tx in range(0, W, TILE):
 			var gm := MeshInstance3D.new()
-			gm.mesh = VB.build_heightmap(W, D, heights, colors, Rect2i(tx, tz, mini(TILE, W - tx), mini(TILE, D - tz)))
+			gm.mesh = VB.build_heightmap(W, D, heights, colors, Rect2i(tx, tz, mini(TILE, W - tx), mini(TILE, D - tz)), gmat)
 			gm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			ground.add_child(gm)
 	var dm := MeshInstance3D.new()
@@ -546,6 +560,8 @@ static func _add_props(rng: RandomNumberGenerator, decor: Dictionary, heights: P
 	var crate_edge := Color(0.35, 0.23, 0.13)
 	# flagi co ok. 3 m wzdłuż drogi
 	var flag_spots := [Vector2i(132, 176), Vector2i(118, 185), Vector2i(140, 199), Vector2i(146, 183), Vector2i(178, 199), Vector2i(196, 183), Vector2i(212, 199)]
+	if camp_start:
+		flag_spots = []      # w obozowisku nie ma jeszcze flag ani latarni
 	for fs in flag_spots:
 		var f: Vector2i = fs
 		var top := BASE
@@ -577,7 +593,7 @@ static func _add_props(rng: RandomNumberGenerator, decor: Dictionary, heights: P
 				for y in rs - absi(x - rs / 2):
 					decor[Vector3i(rx + x, BASE + y, rz + z)] = jitter(rng, Color(0.58, 0.58, 0.57), 0.07)
 	# skrzynie z towarem przy flagach
-	for cs in [Vector2i(135, 200), Vector2i(139, 175), Vector2i(199, 178)]:
+	for cs in ([] if camp_start else [Vector2i(135, 200), Vector2i(139, 175), Vector2i(199, 178)]):
 		var c: Vector2i = cs
 		for x in 6:
 			for y in 5:

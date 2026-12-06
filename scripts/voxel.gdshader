@@ -7,6 +7,12 @@ global uniform vec4 fog_rect;     // x0, z0, szerokość, głębokość mapy (m)
 global uniform float snow;        // 0..1 – zima
 global uniform float autumn;      // 0..1 – jesień (liście żółkną)
 
+// Teren: górne ściany scalone w duże płaty, kolor kostki z tekstury (1 teksel = 1 kostka).
+// Wierzchołki z alfą 0 biorą kolor z tekstury – wygląd identyczny, wielokrotnie mniej trójkątów.
+uniform sampler2D cell_tex : filter_nearest_mipmap, repeat_disable;
+uniform vec4 cell_rect = vec4(0.0, 0.0, 1.0, 1.0);   // x0, z0, szerokość, głębokość (m)
+uniform bool use_cell = false;
+
 varying vec3 wpos;
 varying vec3 wnormal;
 
@@ -31,12 +37,16 @@ void vertex() {
 }
 
 void fragment() {
-	vec3 albedo = srgb_to_linear(COLOR.rgb);
+	vec3 base = COLOR.rgb;
+	if (use_cell && COLOR.a < 0.5) {
+		base = texture(cell_tex, (wpos.xz - cell_rect.xy) / cell_rect.zw).rgb;
+	}
+	vec3 albedo = srgb_to_linear(base);
 	// jesień: zielone kostki żółkną i czerwienieją
-	float green = clamp((COLOR.g - max(COLOR.r, COLOR.b)) * 4.0, 0.0, 1.0);
+	float green = clamp((base.g - max(base.r, base.b)) * 4.0, 0.0, 1.0);
 	float leafy = step(0.5, fract(sin(dot(floor(wpos.xz * 10.0), vec2(12.9, 78.2))) * 437.5));
 	vec3 fall = srgb_to_linear(mix(vec3(0.85, 0.55, 0.15), vec3(0.75, 0.28, 0.12), leafy));
-	albedo = mix(albedo, fall * (0.6 + COLOR.g), green * autumn * 0.85);
+	albedo = mix(albedo, fall * (0.6 + base.g), green * autumn * 0.85);
 	// zima: śnieg na górnych ścianach
 	float up = smoothstep(0.6, 0.9, wnormal.y);
 	float flake = noise(wpos.xz * 3.0) * 0.25;

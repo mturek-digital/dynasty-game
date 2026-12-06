@@ -33,7 +33,6 @@ var equip := {"weapon": "", "armor": "", "amulet": ""}
 var traits: Array = []
 var trait_offer: Array = []          # 3 przymioty do wyboru po awansie
 var age := 25.0                      # lata (E7: dynastia)
-var female := false                  # władczyni (dziedziczka)
 var ring: MeshInstance3D
 var reveal_t := 0.0
 var moving := false
@@ -243,7 +242,7 @@ func control(delta: float, dir: Vector2, run: bool, cam_yaw: float) -> void:
 	reveal_t -= delta
 	if reveal_t <= 0.0:
 		reveal_t = 0.4
-		main.territory.reveal(position, 5.0)
+		main.territory.reveal(position, 11.0 if mounted else 9.0)   # władca odkrywa okolicę
 
 
 func _process(delta: float) -> void:

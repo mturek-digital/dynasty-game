@@ -1769,3 +1769,30 @@ static func production_level(voxels: Dictionary, glow: Dictionary, level: int) -
 		for i in 5:
 			v[Vector3i(px + 1 + i, max_y + 8, max_z)] = Color(0.75, 0.12, 0.12)
 	return {"voxels": v, "glow": g, "smoke": smoke}
+
+
+## Skład pod gołym niebem (start w obozowisku): podesty z desek, obramowanie z bali,
+## słupki narożne i płachta rozpięta nad tylną częścią. Ten sam obrys co magazyn (4,8 x 3,6 m).
+static func stockpile_voxels(rng: RandomNumberGenerator) -> Dictionary:
+	var v := {}
+	var board := Color(0.58, 0.42, 0.25)
+	for x in range(-23, 23):
+		for z in range(-17, 17):
+			if (z + 17) % 5 != 4:
+				v[Vector3i(x, 0, z)] = j(rng, board if (x / 6) % 2 == 0 else board.darkened(0.07), 0.04)
+	for x in range(-24, 24):
+		for z in [-18, 17]:
+			v[Vector3i(x, 1, z)] = j(rng, LOG_A, 0.04)
+	for z in range(-18, 18):
+		for x in [-24, 23]:
+			v[Vector3i(x, 1, z)] = j(rng, LOG_A, 0.04)
+	for c in [Vector2i(-24, -18), Vector2i(23, -18), Vector2i(-24, 17), Vector2i(23, 17)]:
+		for y in range(1, 16):
+			v[Vector3i(c.x, y, c.y)] = j(rng, BEAM, 0.03)
+	# płachta: od 1,5 m z tyłu opada do 1,1 m w połowie składu
+	var canvas := Color(0.80, 0.72, 0.56)
+	for x in range(-24, 24):
+		for z in range(-18, -2):
+			var y := 15 - int((z + 18) * 0.3)
+			v[Vector3i(x, y, z)] = j(rng, canvas if (x + 24) % 8 < 7 else canvas.darkened(0.12), 0.03)
+	return v

@@ -1,4 +1,5 @@
 extends Node3D
+const VB = preload("res://scripts/voxel_builder.gd")
 ## Drzewo: stoi, chwieje się po uderzeniu, przewraca się z dala od drwala.
 
 enum State { STANDING, FALLING, FALLEN, GROWING }
@@ -21,6 +22,7 @@ func setup(mesh: ArrayMesh) -> void:
 	mesh_inst = MeshInstance3D.new()
 	mesh_inst.mesh = mesh
 	add_child(mesh_inst)
+	VB.attach_proxy(mesh_inst, mesh)     # cień z uproszczonej bryły (dużo szybciej)
 
 
 ## Sadzonka: zaczyna mała i rośnie do pełnego drzewa.

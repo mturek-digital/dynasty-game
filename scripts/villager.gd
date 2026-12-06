@@ -12,11 +12,15 @@ var hat_color := Color(0.90, 0.84, 0.70)
 var trousers := Color(0.36, 0.22, 0.13)
 var hair := Color(0.36, 0.21, 0.12)
 var has_beard := true
+var female := false              # kobieta: chusta, warkocz i spódnica zamiast brody i czapki
 var tool := Tool.NONE
 
 const FIRST_NAMES := ["Bogdan", "Mieszko", "Zbyszko", "Jarosław", "Wojciech", "Stanisław", "Bolesław", "Leszek",
 	"Radosław", "Dobrosław", "Ziemowit", "Przemysł", "Kazimierz", "Wit", "Bronisław", "Sławomir", "Mirosław",
 	"Gniewko", "Tomko", "Jaśko", "Maciek", "Wojtek", "Szymek", "Bartosz", "Florian", "Kuba", "Marcin", "Piotr"]
+const FEMALE_NAMES := ["Dobrawa", "Jadwiga", "Bogna", "Zofia", "Agnieszka", "Małgorzata", "Wisława", "Ludmiła",
+	"Świętosława", "Halina", "Bożena", "Jagna", "Kunegunda", "Elżbieta", "Marta", "Zdzisława", "Wanda", "Grażyna"]
+const FEMALE_NICKS := ["Mądra", "Ruda", "Wesoła", "Cicha", "Dzielna", "Szybka", "Pracowita", "Śmiała", "Rumiana"]
 const NICKS := ["Silny", "Rudy", "Mały", "Wesoły", "Cichy", "Mądry", "Kudłaty", "Szybki", "Krzywonos", "Brodaty", "Zaspany", "Dzielny"]
 
 const TRAITS := ["Siła", "Zręczność", "Rozum", "Urok", "Wytrwałość"]
@@ -54,7 +58,10 @@ var t_head_y := 0.0
 func _ready() -> void:
 	if full_name == "":
 		var h := absi(hash(str(get_instance_id()) + str(position)))
-		full_name = "%s %s" % [FIRST_NAMES[h % FIRST_NAMES.size()], NICKS[(h / 7) % NICKS.size()]]
+		if female:
+			full_name = "%s %s" % [FEMALE_NAMES[h % FEMALE_NAMES.size()], FEMALE_NICKS[(h / 7) % FEMALE_NICKS.size()]]
+		else:
+			full_name = "%s %s" % [FIRST_NAMES[h % FIRST_NAMES.size()], NICKS[(h / 7) % NICKS.size()]]
 	if stats.is_empty():
 		var r := RandomNumberGenerator.new()
 		r.seed = absi(hash(full_name + str(get_instance_id())))
@@ -158,13 +165,24 @@ func _build_model() -> void:
 	_box(head, Vector3(0.34, 0.24, 0.12), Vector3(0, 0.2, 0.1), hair)
 	_box(head, Vector3(0.04, 0.2, 0.22), Vector3(-0.17, 0.18, 0.02), hair)
 	_box(head, Vector3(0.04, 0.2, 0.22), Vector3(0.17, 0.18, 0.02), hair)
-	if has_beard:
+	if has_beard and not female:
 		_box(head, Vector3(0.3, 0.12, 0.05), Vector3(0, 0.06, -0.155), hair)
 		_box(head, Vector3(0.2, 0.06, 0.05), Vector3(0, -0.02, -0.14), hair)
 	_box(head, Vector3(0.05, 0.06, 0.02), Vector3(-0.075, 0.2, -0.155), Color(0.12, 0.08, 0.06))
 	_box(head, Vector3(0.05, 0.06, 0.02), Vector3(0.075, 0.2, -0.155), Color(0.12, 0.08, 0.06))
-	_box(head, Vector3(0.42, 0.13, 0.4), Vector3(0, 0.37, -0.01), hat_color)
-	_box(head, Vector3(0.34, 0.08, 0.32), Vector3(0, 0.47, 0.0), hat_color.lightened(0.05))
+	if female:
+		# chusta na głowie i warkocz na plecach
+		var scarf := hat_color
+		_box(head, Vector3(0.36, 0.12, 0.36), Vector3(0, 0.34, 0.0), scarf)
+		_box(head, Vector3(0.36, 0.22, 0.06), Vector3(0, 0.22, 0.15), scarf.darkened(0.06))
+		_box(head, Vector3(0.09, 0.42, 0.08), Vector3(0, -0.05, 0.19), hair)
+		_box(head, Vector3(0.1, 0.06, 0.09), Vector3(0, -0.28, 0.19), scarf)
+		# długa spódnica do kostek (kołysze się z tułowiem)
+		_box(body, Vector3(0.48, 0.5, 0.32), Vector3(0, 0.5, 0), apron.darkened(0.25))
+		_box(body, Vector3(0.52, 0.12, 0.36), Vector3(0, 0.3, 0), apron.darkened(0.3))
+	else:
+		_box(head, Vector3(0.42, 0.13, 0.4), Vector3(0, 0.37, -0.01), hat_color)
+		_box(head, Vector3(0.34, 0.08, 0.32), Vector3(0, 0.47, 0.0), hat_color.lightened(0.05))
 
 	# ręce: bufiasty rękaw, przedramię, pięść
 	arm_l = _pivot(body, Vector3(-0.28, 1.24, 0))
@@ -211,13 +229,16 @@ func _face(target: Vector3) -> void:
 
 ## Idzie w stronę celu. Zwraca true po dojściu.
 func _walk(delta: float, target: Vector3, speed: float) -> bool:
-	var to := target - position
+	var goal := target
+	if main and main.has_method("via_bridge"):
+		goal = main.via_bridge(position, target)     # przez strumień tylko mostem
+	var to := goal - position
 	to.y = 0.0
 	var dist := to.length()
 	if dist < 0.03:
-		position = Vector3(target.x, 0.0, target.z)
-		return true
-	_face(target)
+		position = Vector3(goal.x, 0.0, goal.z)
+		return goal == target
+	_face(goal)
 	var step := minf(speed * delta, dist)
 	position += to / dist * step
 	walk_phase += delta * speed * 6.0

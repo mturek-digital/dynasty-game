@@ -30,6 +30,11 @@ var extra_label: Label3D
 var labels := {}
 
 
+var built := true                 # false = skład pod gołym niebem (start w obozowisku)
+var house_nodes: Array = []
+var pile_node: MeshInstance3D
+
+
 func setup(mesh: ArrayMesh, glow: ArrayMesh) -> void:
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
@@ -37,6 +42,7 @@ func setup(mesh: ArrayMesh, glow: ArrayMesh) -> void:
 	var gi := MeshInstance3D.new()
 	gi.mesh = glow
 	add_child(gi)
+	house_nodes = [mi, gi]
 	for k in ZONES:
 		var lb := Label3D.new()
 		lb.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -76,6 +82,19 @@ func amount(kind: String) -> int:
 		"plank":
 			return planks
 	return goods.get(kind, 0)
+
+
+## Skład pod gołym niebem albo prawdziwy magazyn (po rozbudowie).
+func set_built(b: bool, pile_mesh: ArrayMesh = null) -> void:
+	built = b
+	if pile_mesh and pile_node == null:
+		pile_node = MeshInstance3D.new()
+		pile_node.mesh = pile_mesh
+		add_child(pile_node)
+	for n in house_nodes:
+		n.visible = b
+	if pile_node:
+		pile_node.visible = not b
 
 
 func _refresh() -> void:

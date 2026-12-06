@@ -669,9 +669,14 @@ func _scene_tests() -> void:
 		run_until(func(): return nw.done, 60.0)
 		check(nw.done and nw.delivered.get("plank", 0) == 3, "w mieście materiały docierają na budowę bez dróg")
 	main.rig.position = main.STORAGE_POS
+	for v in main.all_villagers():
+		if v.position.distance_to(main.STORAGE_POS) < 1.5:
+			v.position += Vector3(3.0, 0, 3.0)   # kropki ludzi nie zasłaniają magazynu na minimapie
+	if main.hero:
+		main.hero.position = main.STORAGE_POS + Vector3(6.0, 0, 6.0)
 	main.ui._update_minimap()
 	var mq: Vector2i = main.ui.mm_xy(main.STORAGE_POS)
-	check(mq.x >= 0 and main.ui.mm_img.get_pixel(mq.x, mq.y).r > 0.85, "minimapa pokazuje magazyn")
+	check(mq.x >= 0 and main.ui.mm_img.get_pixel(mq.x, mq.y).r > 0.85, "minimapa pokazuje magazyn (%s, %s)" % [mq, main.ui.mm_img.get_pixel(maxi(mq.x, 0), maxi(mq.y, 0)) if mq.x >= 0 else "-"])
 	_lord_tests()
 	_finish()
 
@@ -1591,6 +1596,74 @@ func _expansion_tests() -> void:
 	C._remove_dead()
 	Wr.enemy_army.clear()
 	Wr.war_with = -1
+	# 7. strumień i rzeki: tylko przez most
+	var brm: Rect2 = main.WorldGen.bridge_rect_m()
+	var mid_stream := Vector3(main.WorldGen.stream_center(300) / 10.0, 0, 30.0)
+	check(not main.hero_walkable(mid_stream) and not main.is_walkable(mid_stream), "władca nie wejdzie do strumienia")
+	H.position = Vector3(brm.position.x - 0.3, 0, brm.get_center().y)
+	check(main.hero_walkable(Vector3(brm.get_center().x, 0, brm.get_center().y)), "most nad strumieniem jest przejściem")
+	var walker = main.woodcutters[0]
+	var wst = walker.state
+	walker.position = Vector3(12.0, 0, 30.0)
+	var goal := Vector3(28.0, 0, 34.0)
+	var wet := false
+	var used_bridge := false
+	var arrived := false
+	for i in 3000:
+		if walker._walk(0.05, goal, 2.0):
+			arrived = true
+			break
+		if main.WorldGen.stream_blocks(walker.position):
+			wet = true
+		if brm.has_point(Vector2(walker.position.x, walker.position.z)):
+			used_bridge = true
+	check(arrived and not wet and used_bridge, "mieszkaniec przechodzi na drugi brzeg mostem (bez brodzenia)")
+	walker.state = wst
+	var Wb = main.world
+	Wb.generate_sync(Vector3(32, 0, 140), 120.0)
+	var nbr := 0
+	var br_ok := true
+	for kk in Wb.bridges:
+		for r in Wb.bridges[kk]:
+			nbr += 1
+			var c := Vector3((r as Rect2).get_center().x, 0, (r as Rect2).get_center().y)
+			if not Wb.walkable(c):
+				br_ok = false
+	var river_blocked := true
+	for zz in range(70, 200, 3):
+		var rp := Vector3(0, 0, zz)
+		for xx in range(-60, 120, 2):
+			rp.x = xx
+			if Wb.sample(rp.x, rp.z).x == Wb.T.RIVER and not Wb.on_bridge(rp) and Wb.walkable(rp):
+				river_blocked = false
+	check(nbr > 0 and br_ok and river_blocked, "rzeki w świecie: tylko mostami (%d mostów w okolicy)" % nbr)
+	# 8. nowa gra w obozowisku: władca + 4 osadników, namioty, skład zamiast magazynu
+	MainScript.start_small = true
+	var m3 = load("res://main.tscn").instantiate()
+	root.add_child(m3)
+	m3.range_limit = false
+	var fem := 0
+	for v in m3.all_villagers():
+		if v.female:
+			fem += 1
+	check(m3.population() == 4 and fem >= 1 and m3.woodcutters.size() == 2 and m3.free_people == 1, "start: 4 osadników (2 drwali, leśniczka, wolna osadniczka)")
+	check(not m3.storage.built and m3.camp_tents.size() == 2 and m3.housing() == 4 and m3.sheep.is_empty() and m3.BLOCKED.size() == 1, "start: skład pod gołym niebem, 2 namioty, bez chaty, ogródka i owiec")
+	check(m3.idle_nodes.size() == 1 and m3.idle_nodes[0].female, "wolna osadniczka siedzi przy ognisku")
+	for i in 6:
+		m3.storage.receive("plank")
+	for i in 4:
+		m3.storage.receive("stone")
+	check(m3.build_warehouse() and m3.storage.built and m3.storage.amount("plank") == 0, "z desek i kamienia staje magazyn z dachem")
+	var gnd = m3.find_child("Ground", true, false)
+	var tex_ok: bool = gnd != null and gnd.get_child(0).mesh.surface_get_material(0).get_shader_parameter("use_cell") == true
+	var tris := 0
+	for g in gnd.get_children():
+		tris += g.mesh.get_faces().size() / 3
+	check(tex_ok and tris < 120000, "grunt doliny: scalone płaty z teksturą (%d trójkątów zamiast ~840 tys.)" % tris)
+	var tr = m3.trees[0]
+	check(tr.mesh_inst.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF and tr.mesh_inst.get_child_count() == 1, "drzewa rzucają cień z uproszczonej bryły")
+	m3.queue_free()
+	MainScript.start_small = false
 	_review_fixes()
 
 
