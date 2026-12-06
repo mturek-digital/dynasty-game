@@ -659,15 +659,15 @@ func simulate(delta: float) -> void:
 		return
 	var lf: float = lord_factor() * sim.work_factor()
 	for w in woodcutters:
-		w.tick(delta * (w.work_speed() if city_mode else 1.0) * lf * city.work_mult(w))
+		w.tick(delta * (w.work_speed() if city_mode else 1.0) * lf * city.work_mult(w) * _site_speed(w.home))
 	for f in foresters:
 		f.tick(delta * (f.work_speed() if city_mode else 1.0) * lf * city.work_mult(f))
 	for sw in sawyers:
-		sw.tick(delta * (sw.work_speed() if city_mode else 1.0) * lf * city.work_mult(sw))
+		sw.tick(delta * (sw.work_speed() if city_mode else 1.0) * lf * city.work_mult(sw) * _site_speed(sw.mill))
 	for c in carriers:
 		c.tick(delta)
 	for w in workers:
-		w.tick(delta * (w.work_speed() if city_mode else 1.0) * lf * city.work_mult(w))
+		w.tick(delta * (w.work_speed() if city_mode else 1.0) * lf * city.work_mult(w) * _site_speed(w.home))
 	dispatch_timer -= delta
 	if dispatch_timer <= 0.0:
 		dispatch_timer = 0.5
@@ -1045,6 +1045,16 @@ func _prepare_buildings() -> void:
 				m["levels"].append({"body": m["body"] if lv == 1 else VB.build_mesh(hi["voxels"]),
 					"glow": m["glow"] if lv == 1 else VB.build_mesh(hi["glow"], VB.glow_material()),
 					"smoke_pos": hi.get("smoke_pos", Vector3.ZERO)})
+		elif k in BuildingScript.UPGRADABLE:
+			m["levels"] = []
+			for lv in [1, 2, 3]:
+				if lv == 1:
+					m["levels"].append({"body": m["body"], "glow": m["glow"], "smoke_pos": info.get("smoke_pos", Vector3.ZERO)})
+				else:
+					var up: Dictionary = BuildingsGen.production_level(info["voxels"], info.get("glow", {}), lv)
+					m["levels"].append({"body": VB.build_mesh(up["voxels"]),
+						"glow": VB.build_mesh(up["glow"], VB.glow_material()),
+						"smoke_pos": up["smoke"] if lv == 3 and up["smoke"] != Vector3.ZERO else info.get("smoke_pos", Vector3.ZERO)})
 		building_meshes[k] = m
 	ghost_ok_mat = StandardMaterial3D.new()
 	ghost_ok_mat.albedo_color = Color(0.4, 1.0, 0.4, 0.45)
@@ -2452,8 +2462,16 @@ func recruit_vagrant() -> bool:
 	return true
 
 
-## Rozbudowa domu: poziom 2 (piętro) i 3 (kamienica). Zwraca true, gdy się udało.
+func _site_speed(node) -> float:
+	if node != null and is_instance_valid(node) and node.has_method("level_work"):
+		return node.level_work()
+	return 1.0
+
+
+## Rozbudowa domu albo budynku produkcyjnego. Zwraca true, gdy się udało.
 func upgrade_house(b) -> bool:
+	if b != null and b.kind in BuildingScript.UPGRADABLE:
+		return upgrade_production(b)
 	if b == null or b.kind != BuildingScript.Kind.HOUSE or not b.done or b.burning or b.level >= 3:
 		return false
 	if not in_command_range(b.position):
@@ -2475,11 +2493,34 @@ func upgrade_house(b) -> bool:
 func upgrade_cost_text(b) -> String:
 	if b.level >= 3:
 		return ""
+	var cost: Dictionary = HOUSE_UPGRADE[b.level + 1] if b.kind == BuildingScript.Kind.HOUSE else BuildingScript.PROD_UPGRADE[b.level + 1]
 	var parts := []
-	var cost: Dictionary = HOUSE_UPGRADE[b.level + 1]
 	for g in cost:
 		parts.append("%d %s" % [cost[g], GOOD_NAMES[g]])
 	return ", ".join(parts)
+
+
+## Poziom 2 przyspiesza pracę, poziom 3 dokłada drugiego pracownika i zmienia model.
+func upgrade_production(b) -> bool:
+	if b == null or not (b.kind in BuildingScript.UPGRADABLE) or not b.done or b.burning or b.level >= 3:
+		return false
+	if not in_command_range(b.position):
+		notify("Podejdź władcą do budynku, żeby zlecić ulepszenie.", Color(1.0, 0.7, 0.4))
+		return false
+	var cost: Dictionary = BuildingScript.PROD_UPGRADE[b.level + 1]
+	for g in cost:
+		if storage.amount(g) < cost[g]:
+			notify("Za mało materiałów: potrzeba %s." % upgrade_cost_text(b), Color(1.0, 0.6, 0.4))
+			return false
+	for g in cost:
+		for i in cost[g]:
+			storage.take(g)
+	var was := workers_of(b).size()
+	b.set_level(b.level + 1, building_meshes[b.kind])
+	if b.level == 3:
+		spawn_worker_for(b)
+	notify("%s – poziom %d. Praca ×%.2f%s." % [BuildingScript.NAMES[b.kind], b.level, b.level_work(), ", doszedł pracownik" if workers_of(b).size() > was else ""], Color(0.75, 0.95, 0.65))
+	return true
 
 
 # ======================= KAMIENIE MILOWE OSADY (E2) =======================

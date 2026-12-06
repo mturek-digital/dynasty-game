@@ -1815,6 +1815,41 @@ func _food_tests() -> void:
 	main.grant_starting_food()
 	check(main.storage.amount("bread") == before + 16, "trzej osadnicy dostają zapas chleba na kilka dni")
 	MainScript.start_small = false
+	_upgrade_tests()
+
+
+## Ulepszenia budynków produkcyjnych: poziom, wygląd, tempo, drugi pracownik, zapis.
+func _upgrade_tests() -> void:
+	var K = BScript.Kind
+	main.range_limit = false
+	var mill = _make_done(K.SAWMILL, Vector3(2.2, 0, 3.4))
+	var faces1: int = mill.body_mesh.mesh.get_faces().size()
+	var crew1: int = main.workers_of(mill).size()
+	for i in 20:
+		main.storage.receive("plank")
+		main.storage.receive("stone")
+	check(mill.level_work() == 1.0 and main.upgrade_production(mill) and mill.level == 2, "tartak rośnie do poziomu 2")
+	var faces2: int = mill.body_mesh.mesh.get_faces().size()
+	check(faces2 > faces1 and mill.level_work() == 1.25, "poziom 2 zmienia model i przyspiesza pracę (%d → %d ścian)" % [faces1, faces2])
+	check(main.upgrade_production(mill) and mill.level == 3 and mill.level_work() == 1.5, "tartak rośnie do poziomu 3")
+	check(main.workers_of(mill).size() == crew1 + 1, "poziom 3 daje drugiego tracza (%d → %d)" % [crew1, main.workers_of(mill).size()])
+	check(not main.upgrade_production(mill), "poziom 3 to maksimum")
+	var data: Dictionary = main.serialize()
+	var saved := false
+	for bd in data["buildings"]:
+		if int(bd["kind"]) == K.SAWMILL and int(bd["level"]) == 3:
+			saved = true
+	check(saved, "zapis pamięta poziom tartaku")
+	var mup = load("res://main.tscn").instantiate()
+	root.add_child(mup)
+	mup.combat.enabled = false
+	mup.apply_state(JSON.parse_string(JSON.stringify(data)))
+	var loaded := false
+	for b in mup.buildings:
+		if b.kind == K.SAWMILL and b.level == 3:
+			loaded = true
+	check(loaded, "wczytanie stawia tartak z powrotem na poziomie 3")
+	mup.free()
 
 
 ## Gotowy budynek od razu (bez placu budowy) – do testów rozbudowy.

@@ -217,6 +217,26 @@ func _process(_delta: float) -> bool:
 			args_cam = main.hero.position + Vector3(0, 0, 0.0)
 		if OS.get_cmdline_user_args().has("wladca"):
 			main.start_placing(2)
+		if OS.get_cmdline_user_args().has("ulepszenie"):
+			var Bs = main.BuildingScript
+			for i in 2:
+				var bd = Bs.new()
+				bd.main = main
+				bd.position = Vector3(7.0 + i * 7.5, 0, 30.0)
+				for tr in main.trees.duplicate():
+					if tr.position.distance_to(bd.position) < 4.0:
+						main.trees.erase(tr)
+						tr.queue_free()
+				bd.setup(Bs.Kind.SAWMILL, main.building_meshes[Bs.Kind.SAWMILL], main.construction_mat, main.building_meshes[Bs.Kind.SAWMILL]["scaffold"])
+				main.add_child(bd)
+				main.buildings.append(bd)
+				bd.progress = 1.0
+				bd._finish()
+				if i == 1:
+					bd.set_level(3, main.building_meshes[Bs.Kind.SAWMILL])
+			main.territory.reveal(Vector3(9, 0, 28), 12.0)
+			main.territory.flush()
+			args_cam = Vector3(11.0, 0, 22.0)
 		if OS.get_cmdline_user_args().has("jedzenie") or OS.get_cmdline_user_args().has("glod"):
 			main.city_mode = true
 			while main.storage.take("bread"):

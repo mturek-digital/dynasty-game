@@ -44,7 +44,7 @@ Każda nowość to osobny PR, żeby dało się ją przejrzeć osobno. Gałąź u
 - [x] Poprawki z recenzji PR #2 (zapis, mapa M, muzyka, leczenie, kolizje, cios X, incydent przy magazynie, grafika Średnia, mgła rzadziej, siła kusznika). Testy zielone. Commit `23cc738`.
 - [x] Ten plik planu na `poprawki-z-recenzji`.
 - [x] Jedzenie (gałąź `cursor/jedzenie`, PR #5): mieszkańcy zjadają chleb, mięso i ryby (raz na dobę, porcja na osobę). Różnorodność podnosi zadowolenie. Brak jedzenia = głód (spadek zadowolenia, brak przyrostu, w skrajnym przypadku odejście). Pasek: zapas na ile dni i ostrzeżenie. Zapis i wczytanie. Startowa osada ma zapas na kilka dni. Testy, zrzuty przed/po, PR draft.
-- [ ] Ulepszenia poziomów 2 i 3 dla: chaty drwala, tartaku, kamieniołomu, farmy, młyna, piekarni, kopalni, huty, kuźni. Koszt w surowcach, wyższa wydajność albo drugi pracownik, inny wygląd z kostek. Zapis. Testy, zrzuty, PR draft.
+- [x] Ulepszenia (gałąź `cursor/ulepszenia`, PR #6): poziomy 2 i 3 dla: chaty drwala, tartaku, kamieniołomu, farmy, młyna, piekarni, kopalni, huty, kuźni. Koszt w surowcach, wyższa wydajność albo drugi pracownik, inny wygląd z kostek. Zapis. Testy, zrzuty, PR draft.
 - [ ] Samouczek po obozie bandytów: jedzenie, żelazo (kopalnia, węglarz, huta, kuźnia), ulepszenie budynku, jaskinia, mury, dynastia. Krótkie teksty po polsku. Testy, zrzut, PR draft.
 
 ## Po samouczku
