@@ -45,7 +45,7 @@ Każda nowość to osobny PR, żeby dało się ją przejrzeć osobno. Gałąź u
 - [x] Ten plik planu na `poprawki-z-recenzji`.
 - [x] Jedzenie (gałąź `cursor/jedzenie`, PR #5): mieszkańcy zjadają chleb, mięso i ryby (raz na dobę, porcja na osobę). Różnorodność podnosi zadowolenie. Brak jedzenia = głód (spadek zadowolenia, brak przyrostu, w skrajnym przypadku odejście). Pasek: zapas na ile dni i ostrzeżenie. Zapis i wczytanie. Startowa osada ma zapas na kilka dni. Testy, zrzuty przed/po, PR draft.
 - [x] Ulepszenia (gałąź `cursor/ulepszenia`, PR #6): poziomy 2 i 3 dla: chaty drwala, tartaku, kamieniołomu, farmy, młyna, piekarni, kopalni, huty, kuźni. Koszt w surowcach, wyższa wydajność albo drugi pracownik, inny wygląd z kostek. Zapis. Testy, zrzuty, PR draft.
-- [ ] Samouczek (w toku, gałąź `cursor/samouczek`): po obozie bandytów: jedzenie, żelazo (kopalnia, węglarz, huta, kuźnia), ulepszenie budynku, jaskinia, mury, dynastia. Krótkie teksty po polsku. Testy, zrzut, PR draft.
+- [x] Samouczek (gałąź `cursor/samouczek`, PR #7): po obozie bandytów: jedzenie, żelazo (kopalnia, węglarz, huta, kuźnia), ulepszenie budynku, jaskinia, mury, dynastia. Krótkie teksty po polsku. Testy, zrzut, PR draft.
 
 ## Po samouczku
 
@@ -69,8 +69,4 @@ Nie robić tego w tym zleceniu, tylko zapisać kolejność:
 
 ## Od czego zacząć, gdy praca stanie
 
-1. Sprawdź, które checkboxy powyżej są odhaczone i który PR jest otwarty (draft).
-2. Jeśli jedzenie nie jest skończone: gałąź `cursor/jedzenie`, dopisz konsumpcję, testy, zrzut, zaktualizuj ten plik i opis PR.
-3. Jeśli jedzenie jest zielone, a ulepszeń nie ma: gałąź `cursor/ulepszenia` od `cursor/jedzenie`.
-4. Jeśli zostały tylko kroki samouczka: gałąź `cursor/samouczek` od `cursor/ulepszenia`.
-5. Nie scalaj PR #2, #3 ani #4 samodzielnie. Kolejność scalania jest wyżej.
+Zlecenie jedzenie → ulepszenia → samouczek jest zrobione na gałęziach i w PR #5, #6 i #7. Następny krok to test na Macu właściciela, nie nowy kod. Nie scalaj PR #2, #3 ani #4 samodzielnie. Kolejność scalania jest wyżej.
